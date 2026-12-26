@@ -36,23 +36,29 @@ if (![WezViewer.Input]::SetConsoleMode($handle, ($mode -bor 0x0200))) { exit 1 }
 }
 
 export function dimensions() {
-  let cellWidth = 10, cellHeight = 22;
-  const cols = Math.max(2, (stdout.columns || 80) - 1);
-  // Reserve only the key guide and a final row to avoid terminal scrolling.
-  const rows = Math.max(1, (stdout.rows || 32) - 2);
+  let metrics;
   try {
     const exe = process.platform === 'win32' ? 'wezterm.exe' : 'wezterm';
     const bin = process.env.WEZTERM_EXECUTABLE_DIR ? path.join(process.env.WEZTERM_EXECUTABLE_DIR, exe) : exe;
     const all = JSON.parse(execFileSync(bin, ['cli', '--no-auto-start', 'list','--format','json'],
       {encoding:'utf8', windowsHide: true, timeout: 2000, stdio:['ignore','pipe','ignore']}));
-    const pane = all.find(p => String(p.pane_id) === process.env.WEZTERM_PANE);
-    if (pane?.size?.pixel_width && pane.size.pixel_height) {
-      cellWidth = pane.size.pixel_width / pane.size.cols;
-      cellHeight = pane.size.pixel_height / pane.size.rows;
-    }
+    metrics = all.find(p => String(p.pane_id) === process.env.WEZTERM_PANE)?.size;
   } catch { /* The CLI isn't required to display an image. */ }
-  const scale = Math.max(1, cellHeight / 27, cols * cellWidth / 1920, rows * cellHeight / 1440);
-  return {cols,rows,width:Math.round(cols*cellWidth/scale),height:Math.round(rows*cellHeight/scale)};
+  return paneSize(stdout.columns || 80, stdout.rows || 32, metrics);
+}
+
+export function paneSize(columns, lines, metrics) {
+  // Reserve one column, the guide, and a final row to prevent scrolling.
+  const cols = Math.max(2, columns - 1);
+  const rows = Math.max(1, lines - 2);
+  const cellWidth = metrics?.cols > 0 && metrics.pixel_width > 0 ? metrics.pixel_width / metrics.cols : 10;
+  const cellHeight = metrics?.rows > 0 && metrics.pixel_height > 0 ? metrics.pixel_height / metrics.rows : 22;
+  const pixelWidth = Math.round(cols * cellWidth);
+  const pixelHeight = Math.round(rows * cellHeight);
+  // Keep the original CSS layout and font size. The PNG uses physical pixels.
+  const scale = Math.max(1, cellHeight / 27, pixelWidth / 1920, pixelHeight / 1440);
+  return {cols,rows,pixelWidth,pixelHeight,
+    width:Math.round(pixelWidth/scale),height:Math.round(pixelHeight/scale)};
 }
 
 export function viewport(size, zoom) {

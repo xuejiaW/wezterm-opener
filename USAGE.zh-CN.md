@@ -13,6 +13,12 @@
 
 Windows 版 Viewer 启动时通过系统自带的 Windows PowerShell 为当前窗格开启虚拟终端输入，让点击和滚轮事件传给页面。若底栏提示无法启用鼠标，可以按 O 在浏览器里打开原页。
 
+## 清晰度和缩放
+
+按 **I** 查看实际输出的 PNG 分辨率、网页布局尺寸（CSS）和缩放比例，再按一次隐藏。默认按窗格内图片区域的实际像素渲染。例如，页面可以保持 1203 × 1404 的布局，同时输出 1649 × 1924 的图片。用 `+`、`-`、`0` 调节页面大小时，图片分辨率仍然匹配窗格。如果无法从 WezTerm CLI 读取窗格尺寸，Viewer 会按每个字符格 10 × 22 像素估算。
+
+通常保持默认值即可。需要手动调节时，在启动 Viewer 的进程中设置环境变量 `WEZTERM_VIEWER_RENDER_SCALE`，取值范围为 0.5 到 2，默认为 1。设为 0.75 可以降低渲染开销，超过 1 会进行超采样，可能让滚动变慢。已经打开的窗格需要按 Q 关闭后重新打开。
+
 ## 安装
 
 在 GitHub 上克隆本项目。使用 [WezTermConfig](https://github.com/xuejiaW/WezTermConfig) 时，将安装路径放在 `~/Github/wezterm-opener`、`~/Dropbox/Projects/wezterm-opener` 或 Windows 的 `D:/Github/wezterm-opener`。也可通过环境变量 `WEZTERM_OPENER_DIR` 指向本项目。使用自定义配置时，按 [README](README.md#install) 加载 Lua 入口。

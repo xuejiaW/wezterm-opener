@@ -7,7 +7,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import path from 'node:path';
 import {assetFor,interact,navigateHistory,openPage,resizePage,startBrowser,targetFor} from './src/browser.mjs';
-import {clean,decoder,imageFrame,mapPointer,viewport} from './src/terminal.mjs';
+import {clean,decoder,imageFrame,mapPointer,paneSize,viewport} from './src/terminal.mjs';
 
 const cwd = fileURLToPath(new URL('.',import.meta.url));
 const demo = 'demo/海岸 预览.html';
@@ -55,6 +55,10 @@ test('Windows WezTerm passes wheel and click packets to the running viewer',
   }
   const send = text=>cli('send-text','--pane-id','0','--no-paste',text);
   await waitFor(/B 返回/);
+  send('i');
+  await waitFor(/PNG \d+x\d+  CSS \d+x\d+  Zoom 100%/);
+  send('i');
+  await waitFor(/B 返回/);
   send('b');
   await waitFor(/已在第一页/);
   send('\x1b[<65;8;4M');
@@ -96,6 +100,46 @@ test('keys survive split reads', () => {
   assert.deepEqual(events,['up','pagedown','r','+','q']);
   assert.equal(clean('name\x1b\x07.html'),'name.html');
   assert.deepEqual(viewport(size,2),{width:440,height:400});
+});
+
+test('pane dimensions keep CSS layout independent of available pixels', () => {
+  const metrics = {cols:98, rows:54, pixel_width:1666, pixel_height:1998};
+  const pane = paneSize(98,54,metrics);
+  assert.deepEqual(pane,{cols:97,rows:52,pixelWidth:1649,pixelHeight:1924,width:1203,height:1404});
+  assert.deepEqual(viewport(pane,2),{width:602,height:702});
+  const wide = paneSize(219,54,{...metrics,cols:219,pixel_width:3723});
+  assert.equal(wide.width,1920);
+  assert.equal(wide.pixelWidth,3706);
+  assert.deepEqual(paneSize(80,24),{cols:79,rows:22,pixelWidth:790,pixelHeight:484,width:790,height:484});
+});
+
+test('physical PNG resolution survives clicks, zoom, scroll and pane resize', {timeout:45000}, async t=>{
+  const browser = await startBrowser();
+  t.after(()=>browser.close());
+  const pane = paneSize(98,54,{cols:98,rows:54,pixel_width:1666,pixel_height:1998});
+  const {page,capture} = await openPage(browser,targetFor(cwd,demo),viewport(pane,1));
+  const button = page.getByRole('button');
+  const dimensions = png=>[png.readUInt32BE(16),png.readUInt32BE(20)];
+  const bounds = await button.boundingBox();
+  assert.deepEqual(dimensions(await capture(pane)),[1649,1924]);
+  assert.deepEqual(await button.boundingBox(),bounds);
+  assert.equal(await page.locator('footer').innerText(),'视口宽度 1203 px');
+  assert.deepEqual(dimensions(await capture(pane,0.5)),[825,962]);
+  const zoomed = viewport(pane,1.5);
+  await resizePage(page,zoomed,1.5);
+  const box = await button.boundingBox();
+  const col = 1+Math.floor((box.x+box.width/2)*pane.cols/zoomed.width);
+  const row = 1+Math.floor((box.y+box.height/2)*pane.rows/zoomed.height);
+  await interact(page,mapPointer({col,row,delta:0},pane,zoomed));
+  assert.equal(await button.innerText(),'熄灭灯塔');
+  assert.deepEqual(dimensions(await capture(pane)),[1649,1924]);
+  const small = paneSize(51,22,{cols:51,rows:22,pixel_width:510,pixel_height:440});
+  await resizePage(page,viewport(small,1));
+  await page.evaluate(()=>window.scrollTo({top:250,behavior:'instant'}));
+  assert.equal(await page.evaluate(()=>scrollY),250);
+  const scrolled = await capture(small);
+  assert.deepEqual(dimensions(scrolled),[500,400]);
+  assert.ok(scrolled.equals(await page.screenshot()),'capture the current scroll position, not the page origin');
 });
 
 test('mouse press, release and wheel survive partial reads without leaking keys', () => {

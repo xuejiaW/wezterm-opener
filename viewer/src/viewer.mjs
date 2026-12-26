@@ -10,6 +10,7 @@ const [target] = process.argv.slice(2);
 const cwd = process.cwd();
 if (!target || target === '--help') {
   console.log('Usage: wezterm-viewer <image | file.md | file.html | file.pdf>');
+  console.log('I: show resolution. WEZTERM_VIEWER_RENDER_SCALE: 0.5 to 2 (default 1, native pixels).');
   process.exit(target ? 0 : 1);
 }
 const {stdin, stdout} = process;
@@ -19,6 +20,9 @@ if (!stdin.isTTY || !stdout.isTTY) {
 }
 let browser, current, pending = true;
 let size, zoom = 1, scroll = 0, live = false;
+const requestedScale = Number(process.env.WEZTERM_VIEWER_RENDER_SCALE);
+const density = requestedScale >= 0.5 && requestedScale <= 2 ? requestedScale : 1;
+let showResolution = false;
 let busy = false, stopping = false, needSize = true, needsPaint = false;
 let resizeDelay, reloadDelay, settle, afterInput, lastImage;
 let notice = '';
@@ -79,6 +83,9 @@ function key(k) {
     if (pointers.length < 32) pointers.push({pdf:k === 'n' ? '#next' : '#prev'});
   } else if (k === 'b' || k === 'f') {
     if (pointers.length < 32) pointers.push({history:k === 'b' ? 'back' : 'forward'});
+  } else if (k === 'i') {
+    showResolution = !showResolution;
+    notice = '';
   } else if (k === 'l') live = !live;
   else if (['+', '=', '-', '0'].includes(k)) {
     zoom = k === '0' ? 1 : Math.min(2, Math.max(.5, zoom + (k === '-' ? -.1 : .1)));
@@ -179,12 +186,17 @@ async function schedule() {
       if (current.target.kind === 'pdf') {
         await current.page.waitForFunction(()=>document.body.dataset.pdf !== 'busy');
       }
-      const png = await current.page.screenshot({type:'png', timeout:6000});
+      const png = await current.capture(size,density);
       if (stopping || pending) continue;
-      if (lastImage?.live === live && lastImage.notice === notice && lastImage.png.equals(png)) continue;
-      const frame = imageFrame(png, size, live, notice || (mouseReady ? '' : '鼠标输入未启用 · O 浏览器 · Q 退出'), current.target.kind);
+      const css = current.page.viewportSize();
+      const resolution = showResolution
+        ? `PNG ${png.readUInt32BE(16)}x${png.readUInt32BE(20)}  CSS ${css.width}x${css.height}  Zoom ${Math.round(zoom*100)}%`
+        : '';
+      const guide = notice || resolution || (mouseReady ? '' : '鼠标输入未启用 · O 浏览器 · Q 退出');
+      if (lastImage?.live === live && lastImage.guide === guide && lastImage.png.equals(png)) continue;
+      const frame = imageFrame(png, size, live, guide, current.target.kind);
       if (!stdout.write(frame)) await once(stdout,'drain');
-      lastImage = {png,live,notice};
+      lastImage = {png,live,guide};
     }
   } catch (error) {
     live = false;

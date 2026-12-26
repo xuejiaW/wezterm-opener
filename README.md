@@ -112,6 +112,26 @@ Neovim. The main file and initial local assets are watched for changes.
 - **Markdown** — inline HTML is escaped. Local image references must stay
   inside the document directory.
 
+### Resolution and zoom
+
+Press **I** to show or hide the PNG resolution, CSS viewport and zoom level.
+Viewer renders at the physical pixel dimensions of the image area by default.
+For example, a 1649 × 1924 image can display a 1203 × 1404 CSS viewport.
+Zoom changes the layout size while the output still fills the same pixel area.
+If the WezTerm CLI cannot report pane metrics, Viewer estimates 10 × 22 pixels per cell.
+
+To trade detail for speed, set `WEZTERM_VIEWER_RENDER_SCALE` before launching
+Viewer. A value of `0.75` renders at 75% of each dimension. Values above 1
+supersample and can slow down scrolling. The range is 0.5–2, with a default
+of 1. The variable must be present in the launching process. For example,
+to try a lower resolution in a PowerShell session:
+
+```powershell
+$env:WEZTERM_VIEWER_RENDER_SCALE = '0.75'
+wezterm-viewer .\report.html
+Remove-Item Env:WEZTERM_VIEWER_RENDER_SCALE
+```
+
 On Windows, Viewer calls Windows PowerShell once at startup to enable VT
 input on the current console handle. If that fails, the status line warns that
 mouse input is unavailable. Keyboard shortcuts still work. Release click

@@ -71,6 +71,22 @@ export async function resizePage(page, viewport, zoom=1) {
   await afterPaint(page);
 }
 
+// Chromium paints the page at the requested density. This keeps the layout,
+// scroll position and mouse coordinates in CSS pixels, even after zooming.
+async function captureFrame(session, viewport, {pixelWidth,pixelHeight}, density) {
+  const width = Math.round(pixelWidth * density);
+  const height = Math.round(pixelHeight * density);
+  // Rounding the CSS viewport can leave the two ratios slightly different.
+  // Clip the fractional edge instead of asking WezTerm to stretch the PNG.
+  const scale = Math.max(width / viewport.width, height / viewport.height);
+  const {cssVisualViewport: {pageX, pageY}} = await session.send('Page.getLayoutMetrics');
+  const {data} = await session.send('Page.captureScreenshot', {
+    format:'png', fromSurface:true,
+    clip:{x:pageX, y:pageY, width:width/scale, height:height/scale, scale},
+  });
+  return Buffer.from(data,'base64');
+}
+
 async function afterPaint(page) {
   await page.evaluate(() => new Promise(resolve => {
     requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
@@ -197,7 +213,9 @@ export async function openPage(browser, target, viewport, onBlocked = () => {}) 
     if (!response?.ok()) throw new Error('预览请求失败');
     await page.evaluate(() => Promise.race([document.fonts.ready.then(() => true), new Promise(r => setTimeout(r, 900))]));
     await prepareDocument(page, target.kind);
-    return {context, page, assets};
+    const session = await context.newCDPSession(page);
+    const capture = (size, density=1) => captureFrame(session, page.viewportSize(), size, density);
+    return {context, page, assets, capture};
   } catch (error) {
     await context.close();
     throw error;
