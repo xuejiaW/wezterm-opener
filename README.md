@@ -123,6 +123,22 @@ Neovim. The main file and initial local assets are watched for changes.
 - **Markdown** — inline HTML is escaped. Local image references must stay
   inside the document directory.
 
+### Viewer language
+
+Viewer controls, help and error messages default to English. Set
+`WEZTERM_VIEWER_LANG=zh-CN` for Simplified Chinese. Unknown values fall back
+to English. For example, from the checkout root in PowerShell, run
+
+```powershell
+$env:WEZTERM_VIEWER_LANG = 'zh-CN'
+node viewer/src/viewer.mjs --help
+```
+
+For panes created by WezTerm, set the variable in the environment that starts
+WezTerm or in `config.set_environment_variables`. New Viewer processes pick up
+the setting. It leaves Chromium's language and the document's contents unchanged.
+The Chinese demo exercises Unicode filenames, text and spaces in paths.
+
 ### Resolution and zoom
 
 Press **I** to show or hide the PNG resolution, CSS viewport and zoom level.

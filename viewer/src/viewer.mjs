@@ -3,19 +3,21 @@ import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { existsSync, watchFile, unwatchFile } from 'node:fs';
 import path from 'node:path';
+import {ui} from './i18n.mjs';
 import { hasEditableFocus, inputEvent, interact, navigateHistory, openPage, resizePage, scrollPage, startBrowser, targetFor } from './browser.mjs';
 import { decoder, dimensions, enableMouseInput, enter, imageFrame, leave, mapPointer, message, viewport } from './terminal.mjs';
 
 const [target] = process.argv.slice(2);
 const cwd = process.cwd();
 if (!target || target === '--help') {
-  console.log('Usage: wezterm-viewer <image | file.md | file.html | file.pdf | http(s)://...>');
-  console.log('I: show resolution. WEZTERM_VIEWER_RENDER_SCALE: 0.5 to 2 (default 1, native pixels).');
+  console.log(ui.usage);
+  console.log(ui.resolutionHelp);
+  console.log(ui.languageHelp);
   process.exit(target ? 0 : 1);
 }
 const {stdin, stdout} = process;
 if (!stdin.isTTY || !stdout.isTTY) {
-  console.error('请在 WezTerm 终端中运行 wezterm-viewer。');
+  console.error(ui.terminalRequired);
   process.exit(1);
 }
 let browser, current, pending = true;
@@ -75,9 +77,9 @@ function openExternal() {
       .filter(Boolean).flatMap(dir => ['Microsoft/Edge/Application/msedge.exe','Google/Chrome/Application/chrome.exe']
         .map(file => path.join(dir,file)))
   ].find(existsSync);
-  if (!bin) return;
+  if (!bin) return message(ui.externalFailed);
   const child = spawn(bin, [url], {stdio:'ignore', detached:true, windowsHide:false, shell:false});
-  child.on('error', () => message('无法打开浏览器。按 R 返回预览。'));
+  child.on('error', () => message(ui.externalFailed));
   child.unref();
 }
 
@@ -154,7 +156,7 @@ async function load() {
   scroll = 0;
   notice = '';
   lastImage = undefined;
-  message('正在渲染…');
+  message(ui.rendering);
   const dest = targetFor(cwd, target);
   browser ??= await startBrowser();
   if (stopping) return browser.close();
@@ -241,10 +243,10 @@ async function schedule() {
       if (stopping || pending) continue;
       const css = current.page.viewportSize();
       const resolution = showResolution
-        ? `PNG ${png.readUInt32BE(16)}x${png.readUInt32BE(20)}  CSS ${css.width}x${css.height}  Zoom ${Math.round(zoom*100)}%`
+        ? `PNG ${png.readUInt32BE(16)}x${png.readUInt32BE(20)}  CSS ${css.width}x${css.height}  ${ui.zoom} ${Math.round(zoom*100)}%`
         : '';
-      const guide = typing ? ' INPUT  Esc: back to Viewer' :
-        notice || resolution || (await mouseReady ? '' : '鼠标输入未启用 · O 浏览器 · Q 退出');
+      const guide = typing ? ui.input :
+        notice || resolution || (await mouseReady ? '' : ui.mouseUnavailable);
       if (stopping) return;
       if (lastImage?.live === live && lastImage.guide === guide && lastImage.png.equals(png)) continue;
       const frame = imageFrame(png, size, live, guide, current.target.network || current.target.kind);
@@ -256,9 +258,9 @@ async function schedule() {
     heldKeys.length = 0;
     live = false;
     if (!stopping) {
-      const reason = error.code === 'ENOENT' ? '没有找到这个文件，请确认终端当前目录。' :
+      const reason = error.code === 'ENOENT' ? ui.missingFile :
         error.message.split('\n')[0].slice(0,128);
-      message(reason + '   R 重试   O 浏览器   Q 关闭');
+      message(reason + '   '+ui.recovery);
     }
   } finally {
     busy = false;

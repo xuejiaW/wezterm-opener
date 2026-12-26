@@ -1,5 +1,6 @@
 import {execFileSync, spawn} from 'node:child_process';
 import path from 'node:path';
+import {ui} from './i18n.mjs';
 
 const stdout = process.stdout;
 export const esc = '\x1b';
@@ -80,17 +81,30 @@ export function message(text) {
   stdout.write(esc+'[2J'+esc+'[H'+esc+'[1;36m Viewer  '+esc+'[0m'+clean(text)+'\r\n');
 }
 
+// The two catalogs use single-cell Latin text and double-cell Han characters
+// and fullwidth punctuation. Do not let a translated guide wrap the pane.
+function fitGuide(text, columns) {
+  let result = '';
+  for (const char of text) {
+    columns -= /[\p{Script=Han}\u3000-\u303f\uff01-\uff60]/u.test(char) ? 2 : 1;
+    if (columns < 0) break;
+    result += char;
+  }
+  return result;
+}
+
 export function imageFrame(png, size, live=false, notice='', kind='html') {
   const {cols, rows} = size;
   const image = row(1)+esc+']1337;File=inline=1;width='+cols+';height='+rows+
     ';preserveAspectRatio=0;doNotMoveCursor=1;size='+png.length+':'+png.toString('base64')+'\x07';
-  const guide = notice ? ' '+clean(notice) :
-    kind === 'loopback' ? ' Drag select  Click to type  Esc done  T  B/F  R  O  Q' :
-    kind === 'pdf' ? ' P/N pages   +/- zoom   R reload   Q quit' :
-    kind === 'image' ? ' Click fit/1:1   +/- zoom   R reload   Q quit' :
-    cols >= 64 ? ' 单击  滚轮  +/-  B 返回  F 前进  R 刷新  L '+(live?'暂停':'动态')+'  O 外部  Q 关闭' :
-    ' Click  +/-  B/F  R  '+(live?'L:Pause':'L')+'  O  Q';
-  return image + row(rows+1) + esc+'[0;36m'+guide.slice(0,cols)+esc+'[0m'+esc+'[H';
+  const state = live ? ui.pause : ui.live;
+  const full = ui.webGuide.replace('{live}',state);
+  const guide = notice ? clean(notice) :
+    kind === 'loopback' ? ui.localGuide :
+    kind === 'pdf' ? ui.pdfGuide :
+    kind === 'image' ? ui.imageGuide :
+    fitGuide(full,cols-1) === full ? full : ui.shortGuide.replace('{live}',state);
+  return image + row(rows+1) + esc+'[0;36m'+fitGuide(' '+guide,cols)+esc+'[0m'+esc+'[H';
 }
 
 export function decoder(onKey, onMouse=()=>{}) {

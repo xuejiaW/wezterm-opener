@@ -9,7 +9,7 @@ const next = document.querySelector('#next');
 const count = document.querySelector('#count');
 let pdf, index = 1;
 const fail = () => {
-  count.textContent = 'Cannot display PDF';
+  count.textContent = count.dataset.error;
   document.body.dataset.pdf = 'error';
 };
 

@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import MarkdownIt from 'markdown-it';
+import {ui} from './i18n.mjs';
 
 const md = new MarkdownIt({html:false});
 const pdfRoot = new URL('../node_modules/pdfjs-dist/', import.meta.url);
@@ -23,7 +24,7 @@ export function kindOf(name) {
   if (/\.(md|markdown)$/i.test(name)) return 'markdown';
   if (/\.pdf$/i.test(name)) return 'pdf';
   if (/\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i.test(name)) return 'image';
-  throw new Error('请选择 HTML、Markdown、图片或 PDF 文件');
+  throw new Error(ui.unsupportedType);
 }
 
 export async function documentFor(target) {
@@ -33,11 +34,13 @@ export async function documentFor(target) {
     return {...base,body:style+'<article>'+md.render(source)+'</article>'};
   }
   if (target.kind === 'image') {
-    return {...base, body:style+'<main><img src="/__image" alt="Image"></main>'};
+    return {...base, body:style+'<main><img src="/__image" alt="'+md.utils.escapeHtml(ui.imageAlt)+'"></main>'};
   }
   return {...base,headers:{...headers,'Content-Security-Policy':
     "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src 'self'; worker-src 'self'; font-src blob:; img-src data: blob:"},
-    body:style+'<nav><button id="prev">‹ Prev</button><span id="count"></span><button id="next">Next ›</button></nav>'+
+    body:style+'<nav><button id="prev">‹ '+md.utils.escapeHtml(ui.previous)+'</button>'+
+      '<span id="count" data-error="'+md.utils.escapeHtml(ui.pdfError)+'"></span>'+
+      '<button id="next">'+md.utils.escapeHtml(ui.next)+' ›</button></nav>'+
       '<canvas></canvas><script type="module" src="/reader.mjs"></script>'};
 }
 
@@ -56,7 +59,7 @@ export function pdfResource(url, target) {
 export async function prepareDocument(page, kind) {
   if (kind === 'pdf') {
     await page.waitForFunction(()=>['ready','error'].includes(document.body.dataset.pdf), null, {timeout:15000});
-    if (await page.evaluate(()=>document.body.dataset.pdf === 'error')) throw new Error('无法读取 PDF 或文件需要密码');
+    if (await page.evaluate(()=>document.body.dataset.pdf === 'error')) throw new Error(ui.pdfError);
   }
   if (kind === 'image') {
     await page.evaluate(async () => {

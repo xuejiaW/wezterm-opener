@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {kindOf, documentFor, prepareDocument, pdfResource} from './documents.mjs';
+import {ui} from './i18n.mjs';
 
 const LOCAL = 'https://preview.invalid';
 const HTML = /\.html?$/i;
@@ -35,21 +36,21 @@ function contained(root, target) {
 function checkPath(value) {
   if (!value || CONTROL.test(value) || /^[/\\]{2}/.test(value) ||
       /:/.test(value.replace(/^[a-z]:[/\\]/i, '')) || /(^|[\\/])(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(value)) {
-    throw new Error('不支持这个文件路径');
+    throw new Error(ui.unsupportedPath);
   }
 }
 
 export function targetFor(cwd, input) {
-  if (!input || input.length > 8192 || CONTROL.test(input)) throw new Error('无效地址');
+  if (!input || input.length > 8192 || CONTROL.test(input)) throw new Error(ui.invalidTarget);
   if (/^https?:/i.test(input)) {
-    if (!/^https?:\/\/[^/?#\\\s]+/i.test(input) || input.includes('\\')) throw new Error('无效网址');
+    if (!/^https?:\/\/[^/?#\\\s]+/i.test(input) || input.includes('\\') || !URL.canParse(input)) throw new Error(ui.invalidUrl);
     const url = new URL(input);
     const local = loopback(url.hostname);
-    if (!webAddress(url) || !(local || publicAddress(url))) throw new Error('请选择公网或本机 HTTP(S) 地址');
+    if (!webAddress(url) || !(local || publicAddress(url))) throw new Error(ui.unsupportedUrl);
     return { kind:'html', network:local?'loopback':'public', url:url.href, external:url.href, name:url.host };
   }
   checkPath(cwd);
-  if (/^file:\/\/(?!\/)/i.test(input)) throw new Error('仅支持本机文件');
+  if (/^file:\/\/(?!\/)/i.test(input)) throw new Error(ui.localOnly);
   const native = /^file:\/\//i.test(input) ? fileURLToPath(input) : input;
   checkPath(native);
   const kind = kindOf(native);
@@ -57,7 +58,7 @@ export function targetFor(cwd, input) {
   checkPath(file);
   const meta = statSync(file);
   if (!meta.isFile() || kindOf(file) !== kind || meta.size > limit) {
-    throw new Error('请打开 32 MiB 以内、格式匹配的本机文件');
+    throw new Error(ui.invalidFile);
   }
   const name = path.basename(file);
   return { file, kind, root:path.dirname(file), name, external:pathToFileURL(file).href,
@@ -75,7 +76,7 @@ export async function startBrowser() {
       if (process.env.HTML_PREVIEW_DEBUG) console.error(error.message.split('\n')[0]);
     }
   }
-  throw new Error('未能启动浏览器，请检查 Edge 或 Chrome 是否已安装');
+  throw new Error(ui.startFailed);
 }
 
 // Chromium acknowledges a new viewport before the document receives "resize".
@@ -139,7 +140,7 @@ export async function navigateHistory(page, direction) {
   const back = direction === 'back';
   const allowed = await page.evaluate(back =>
     back ? window.navigation.canGoBack : window.navigation.canGoForward, back);
-  if (!allowed) return back ? '已在第一页 · F 前进 · R 重载' : '已在最后一页 · B 返回';
+  if (!allowed) return back ? ui.firstPage : ui.lastPage;
   if (back) await page.goBack({waitUntil:'domcontentloaded'});
   else await page.goForward({waitUntil:'domcontentloaded'});
   await afterPaint(page);
@@ -219,7 +220,7 @@ export async function interact(page, {x,y,delta,to,drag,press,text}) {
     await page.waitForLoadState('domcontentloaded');
   });
   if (!delta && !to && !press && !text && await page.evaluate(() => window.__wezPreviewBlocked === true)
-      .catch(() => false)) return '外链或下载请按 O 在浏览器中操作';
+      .catch(() => false)) return ui.externalLink;
 }
 
 // Each preview uses a new browser context, with no personal profile or public server.
@@ -239,7 +240,7 @@ export async function assetFor(root, pathname) {
 export async function openPage(browser, target, viewport, onBlocked = () => {}) {
   const context = await browser.newContext({
     viewport, deviceScaleFactor: 1, offline: Boolean(target.file), serviceWorkers: 'block',
-    acceptDownloads: false, reducedMotion: 'reduce', locale: 'zh-CN'
+    acceptDownloads: false, reducedMotion: 'reduce'
   });
   const assets = new Set(target.file ? [target.file] : []);
   const origin = new URL(target.url).origin;
@@ -256,7 +257,7 @@ export async function openPage(browser, target, viewport, onBlocked = () => {}) 
       const req = route.request();
       const url = new URL(req.url());
       const reject = async () => {
-        if (req.isNavigationRequest()) onBlocked('链接超出预览范围或文件不存在，按 O 打开浏览器');
+        if (req.isNavigationRequest()) onBlocked(ui.blockedLink);
         // Aborted navigation leaves the old page usable instead of rendering
         // Chromium's error screen when a linked file cannot be served.
         await route.abort('aborted').catch(() => {});
@@ -317,7 +318,7 @@ export async function openPage(browser, target, viewport, onBlocked = () => {}) 
     page.setDefaultTimeout(6500);
     const response = await page.goto(target.url, {waitUntil:target.network?'domcontentloaded':'load',
       timeout:target.network?30000:10000});
-    if (!response?.ok()) throw new Error('预览请求失败');
+    if (!response?.ok()) throw new Error(ui.requestFailed);
     // Local apps may mount after DOMContentLoaded. Avoid sending a full blank
     // frame and waiting for the next refresh before showing the first content.
     if (target.network === 'loopback') {

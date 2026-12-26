@@ -8,12 +8,37 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import path from 'node:path';
 import {assetFor,hasEditableFocus,inputEvent,interact,navigateHistory,openPage,resizePage,scrollPage,startBrowser,targetFor} from './src/browser.mjs';
 import {clean,decoder,imageFrame,mapPointer,paneSize,viewport} from './src/terminal.mjs';
+import {messagesFor,ui} from './src/i18n.mjs';
 import {selectPane,sessionUrl} from '../skills/plannotator-side/scripts/open.mjs';
 
 const cwd = fileURLToPath(new URL('.',import.meta.url));
 const demo = 'demo/海岸 预览.html';
 const full = path.resolve(cwd, demo);
 const size = {cols:80,rows:32,width:880,height:800};
+
+test('Viewer language defaults to English and loads only packaged translations', async () => {
+  const en=messagesFor();
+  const zh=messagesFor('zh-CN');
+  assert.equal(en.rendering,'Rendering…');
+  assert.equal(zh.rendering,'正在渲染…');
+  assert.deepEqual(messagesFor('zh_CN.UTF-8'),zh);
+  assert.deepEqual(messagesFor('zh-Hans'),zh);
+  assert.equal(messagesFor('../locales/zh-CN'),en);
+  assert.equal(messagesFor('fr-FR'),en);
+  const catalog=JSON.parse(await readFile(path.join(cwd,'locales/zh-CN.json'),'utf8'));
+  assert.deepEqual(Object.keys(catalog).sort(),Object.keys(en).sort());
+  for (const key of Object.keys(en)) {
+    assert.ok(catalog[key].length>0);
+    assert.deepEqual(catalog[key].match(/\{\w+\}/g),en[key].match(/\{\w+\}/g));
+  }
+  for (const lang of ['en','zh-CN','unknown']) {
+    const result=execFileSync(process.execPath,[path.join(cwd,'src/viewer.mjs'),'--help'],{
+      env:{...process.env,WEZTERM_VIEWER_LANG:lang},encoding:'utf8',windowsHide:true
+    });
+    assert.ok(result.includes(messagesFor(lang).usage));
+  }
+  assert.throws(()=>targetFor(cwd,'http://localhost:99999'),{message:ui.invalidUrl});
+});
 
 test('the sidebar selects its own pane and refuses ambiguous fallbacks', () => {
   const entries = [1,2].map(pane_id=>({env:{WEZTERM_PANE:'1'},
@@ -63,7 +88,7 @@ async function runInWezTerm(t, target) {
       await delay(200);
       if (error) throw error;
       try { output=cli('get-text','--pane-id','0').trim(); } catch (err) { output=err.message; continue; }
-      if (pattern.test(output)) return;
+      if (typeof pattern==='string' ? output.includes(pattern) : pattern.test(output)) return;
     }
     assert.fail('Expected '+pattern+' in '+output);
   }
@@ -78,17 +103,18 @@ test('Windows WezTerm passes wheel and click packets to the running viewer',
   // click and show its blocked-link notice without leaving the document.
   const {waitFor,send}=await runInWezTerm(t,'<a style="position:fixed;inset:0">Test</a><script>'+
     'onwheel=()=>document.querySelector("a").href="https://example.invalid/"</script>');
-  await waitFor(/B 返回/);
+  const guide=ui.webGuide.replace('{live}',ui.live);
+  await waitFor(guide);
   send('i');
-  await waitFor(/PNG \d+x\d+  CSS \d+x\d+  Zoom 100%/);
+  await waitFor(/PNG \d+x\d+  CSS \d+x\d+  \S+ 100%/);
   send('i');
-  await waitFor(/B 返回/);
+  await waitFor(guide);
   send('b');
-  await waitFor(/已在第一页/);
+  await waitFor(ui.firstPage);
   send('\x1b[<65;8;4M');
-  await waitFor(/B 返回/);
+  await waitFor(guide);
   send('\x1b[<0;8;4M\x1b[<0;8;4m');
-  await waitFor(/外链或下载/);
+  await waitFor(ui.externalLink);
   send('q');
   await delay(500);
 });
@@ -113,13 +139,13 @@ test('local editor accepts the first key after clicking Comment without pressing
   await once(server,'listening');
   t.after(()=>server.close());
   const {waitFor,send}=await runInWezTerm(t,'http://127.0.0.1:'+server.address().port);
-  await waitFor(/Click to type/);
+  await waitFor(ui.localGuide);
   send('\x1b[<0;8;4M\x1b[<0;8;4mQwerty测试');
-  await waitFor(/INPUT/);
+  await waitFor(ui.input);
   for (let i=0;i<40 && !typed.includes('Qwerty测试');i++) await delay(50);
   assert.match(typed,/Qwerty测试/);
   send('\x1b');
-  await waitFor(/Click to type/);
+  await waitFor(ui.localGuide);
   send('q');
   await delay(500);
 });
@@ -270,8 +296,10 @@ test('the image occupies the first row and only the bottom row has controls', ()
     assert.ok(frame.startsWith('\x1b[1;1H\x1b[2K\x1b]1337;File=inline=1;width=80;height=32;'));
     assert.ok(frame.includes('\x07\x1b[33;1H\x1b[2K'));
     assert.doesNotMatch(frame,/HTML|\.html|100%|点击|LIVE/);
-    assert.ok(frame.includes(live?'L 暂停':'L 动态'));
+    assert.ok(frame.includes(ui.webGuide.replace('{live}',live?ui.pause:ui.live)));
   }
+  const narrow=imageFrame(Buffer.from('test'),{...size,cols:5},false,'中文界面');
+  assert.ok(narrow.includes(' 中文\x1b[0m'));
 });
 
 test('real browser paints CSS, runs JS, scrolls, resizes and renders the terminal frame', {timeout:45000}, async t => {
@@ -301,8 +329,8 @@ test('real browser paints CSS, runs JS, scrolls, resizes and renders the termina
   await clickButton();
   assert.equal(await button.innerText(),'熄灭灯塔');
   const entry = page.url();
-  assert.match(await navigateHistory(page,'back'),/第一页/);
-  assert.match(await navigateHistory(page,'forward'),/最后一页/);
+  assert.equal(await navigateHistory(page,'back'),ui.firstPage);
+  assert.equal(await navigateHistory(page,'forward'),ui.lastPage);
   assert.equal(page.url(),entry);
   assert.equal(await button.innerText(),'熄灭灯塔');
   assert.equal(await page.locator('.light').first().isVisible(),true);
@@ -408,13 +436,13 @@ test('real browser paints CSS, runs JS, scrolls, resizes and renders the termina
     assert.equal(local.context.pages().length,1);
     await navigateHistory(local.page,'back');
     assert.equal(await local.page.title(),'内网预览');
-    assert.match(await navigateHistory(local.page,'back'),/第一页/);
+    assert.equal(await navigateHistory(local.page,'back'),ui.firstPage);
     await navigateHistory(local.page,'forward');
     assert.equal(await local.page.title(),'第二页');
     await navigateHistory(local.page,'back');
     assert.equal(await local.page.title(),'内网预览');
   }
-  assert.match(await interact(local.page,{x:41,y:155}),/按 O/);
+  assert.equal(await interact(local.page,{x:41,y:155}),ui.externalLink);
   assert.equal(await local.page.title(),'内网预览');
   await interact(local.page,{x:41,y:215});
   await local.page.waitForTimeout(100);
@@ -425,7 +453,7 @@ test('real browser paints CSS, runs JS, scrolls, resizes and renders the termina
 });
 
 
-import {mkdtemp, writeFile, rm} from 'node:fs/promises';
+import {mkdtemp, readFile, writeFile, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 
 test('Viewer renders local images, Markdown without active content, and multiple PDF pages', {timeout:60000}, async t=>{
@@ -434,12 +462,15 @@ test('Viewer renders local images, Markdown without active content, and multiple
   const browser=await startBrowser();
   t.after(()=>browser.close());
   const src=await browser.newPage({viewport:{width:500,height:230}});
+  const browserLanguage=await src.evaluate(()=>navigator.language);
   await src.setContent('<style>body{background:#373}</style><p>Preview</p><p style="break-before:page">Page 2</p>');
   await src.screenshot({path:path.join(tmp,'sample.png')});
   await src.pdf({path:path.join(tmp,'test.pdf')});
   await src.close();
   const view=async name=>openPage(browser,targetFor(cwd,path.join(tmp,name)),{width:320,height:420});
   const image=await view('sample.png');
+  assert.equal(await image.page.evaluate(()=>navigator.language),browserLanguage);
+  assert.equal(await image.page.locator('img').getAttribute('alt'),ui.imageAlt);
   assert.equal(await image.page.locator('img').evaluate(el=>el.naturalWidth),500);
   assert.equal(await image.page.locator('img').evaluate(el=>el.width),320);
   await interact(image.page,{x:100,y:200});
@@ -454,6 +485,9 @@ test('Viewer renders local images, Markdown without active content, and multiple
   await doc.context.close();
   const pdf=await view('test.pdf');
   const page=pdf.page;
+  assert.equal(await page.locator('#prev').innerText(),'‹ '+ui.previous);
+  assert.equal(await page.locator('#next').innerText(),ui.next+' ›');
+  assert.equal(await page.locator('#count').getAttribute('data-error'),ui.pdfError);
   assert.equal(await page.locator('#count').innerText(),'1 / 2');
   const shot=await page.screenshot();
   await page.click('#next');
