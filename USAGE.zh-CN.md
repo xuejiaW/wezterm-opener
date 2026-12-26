@@ -25,7 +25,21 @@ Windows 版 Viewer 启动时通过系统自带的 Windows PowerShell 为当前�
 
 对于本机运行的网页，支持带端口的 localhost、127.0.0.1 和 [::1] 链接，无需 .html 后缀。只打开自己信任的服务。Viewer 支持同源 GET、HEAD、POST、事件流和 WebSocket。
 
-例如，在有上下文的会话里用 `plannotator last --browser none` 启动批注服务，按 Ctrl + Shift 单击终端里显示的地址。松开修饰键后拖选一段文字，再点击 Comment。输入框聚焦后按 T，输入批注，按 Esc 退出输入模式，然后点 Save 和 Send Feedback。动态页面可以按 L 开启定期重绘。地址只在本次服务运行期间有效。应用自行打开浏览器的动作不会经过 WezTerm 的点击处理。
+### 在右侧批注 Codex 的上一条回复
+
+安装 Viewer 后，确认终端能运行 `plannotator` 和 `wezterm`。使用默认 Codex 目录时，在仓库根目录用 PowerShell 执行一次
+
+```powershell
+New-Item -ItemType Junction -Path "$HOME/.codex/skills/plannotator-side" -Target "$PWD/skills/plannotator-side"
+```
+
+macOS 或 Linux 可执行 `ln -s "$PWD/skills/plannotator-side" ~/.codex/skills/`。请保留目录链接，脚本会使用仓库里的 Viewer。
+
+在 WezTerm 里的 Codex 输入 **`$plannotator-side`**。它会启动本地批注服务，直接在右侧 45% 的窗格打开页面并等待反馈。原来的 `$plannotator-last` 和浏览器偏好保持不变。
+
+拖选一段文字，点击 Comment。输入框聚焦后按 T 输入批注，按 Esc 退出输入模式，再点 Save 和 Send Feedback。动态页面可按 L 定期重绘。直接按 Q 关闭窗格时，脚本会等几秒再取消它启动的批注会话。
+
+也可以手动运行 `plannotator last --browser none`，再按 Ctrl + Shift 单击输出的本地地址。已有会话可以用 `node skills/plannotator-side/scripts/open.mjs --url <本地地址>` 打开，反馈仍由原命令接收。若无法确定在哪个窗格旁打开，可加 `--pane-id <编号>`。
 
 ## 清晰度和缩放
 

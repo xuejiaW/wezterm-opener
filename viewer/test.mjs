@@ -8,11 +8,27 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import path from 'node:path';
 import {assetFor,inputEvent,interact,navigateHistory,openPage,resizePage,startBrowser,targetFor} from './src/browser.mjs';
 import {clean,decoder,imageFrame,mapPointer,paneSize,viewport} from './src/terminal.mjs';
+import {selectPane,sessionUrl} from '../skills/plannotator-side/scripts/open.mjs';
 
 const cwd = fileURLToPath(new URL('.',import.meta.url));
 const demo = 'demo/海岸 预览.html';
 const full = path.resolve(cwd, demo);
 const size = {cols:80,rows:32,width:880,height:800};
+
+test('the sidebar selects its own pane and refuses ambiguous fallbacks', () => {
+  const entries = [1,2].map(pane_id=>({env:{WEZTERM_PANE:'1'},
+    pane:{pane_id,cwd:pathToFileURL(cwd).href,is_active:true}}));
+  assert.equal(selectPane(entries,undefined,cwd).pane.pane_id,1);
+  assert.equal(selectPane(entries,'2',cwd).pane.pane_id,2);
+  assert.throws(()=>selectPane(entries,'0',cwd));
+  for (const {env} of entries) delete env.WEZTERM_PANE;
+  assert.throws(()=>selectPane(entries,undefined,cwd));
+  entries[0].pane.cwd=pathToFileURL(path.dirname(path.resolve(cwd))).href;
+  assert.equal(selectPane(entries,undefined,cwd).pane.pane_id,2);
+  assert.equal(sessionUrl('http://localhost:5678/a?b=1&c=2'),'http://localhost:5678/a?b=1&c=2');
+  for (const url of ['https://example.com','http://localhost:123@evil.com:1234','file:///tmp/a',
+    'http://user@localhost:9000','http://localhost']) assert.throws(()=>sessionUrl(url));
+});
 
 // The decoder unit test alone cannot detect ConPTY swallowing SGR input.
 test('Windows WezTerm passes wheel and click packets to the running viewer',

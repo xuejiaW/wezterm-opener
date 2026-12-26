@@ -162,11 +162,28 @@ WebSockets. Drag and release to select text. Click a comment field, press T
 to enter typing mode, and press Esc to return to Viewer shortcuts. Press L
 to periodically refresh the display of changing content.
 
-To try Plannotator without launching its normal browser, run
-`plannotator last --browser none` in a supported session and Ctrl+Shift+click
-the printed URL. Save your comment and use **Send Feedback** before closing.
-The URL is only valid while the server is running. A program's own browser
-launch does not trigger the WezTerm click handler.
+### Plannotator in a right split
+
+With Viewer installed and `plannotator` and `wezterm` on PATH, link the bundled
+skill from the checkout root into your Codex skills directory. In PowerShell on
+Windows with the default Codex home, run
+
+```powershell
+New-Item -ItemType Junction -Path "$HOME/.codex/skills/plannotator-side" -Target "$PWD/skills/plannotator-side"
+```
+
+On macOS or Linux, use `ln -s "$PWD/skills/plannotator-side" ~/.codex/skills/`.
+Keep the link so the helper can find this checkout's Viewer. In Codex inside
+WezTerm, invoke **`$plannotator-side`** to annotate the latest reply. It runs
+`plannotator last --browser none --json`, opens the session in a new 45% right
+split and waits for feedback. Plannotator's usual browser preference is unchanged.
+Save your comment and use **Send Feedback** before pressing Q. Closing the
+split without sending cancels the session started by this helper after a short grace period.
+
+For manual use, Ctrl+Shift+click the local URL from `plannotator last --browser none`.
+To attach the helper to an existing local session, pass `--url <URL>` to
+`node skills/plannotator-side/scripts/open.mjs`. The original process still receives
+the feedback. Use `--pane-id <ID>` if the source pane is ambiguous.
 
 ## Test
 

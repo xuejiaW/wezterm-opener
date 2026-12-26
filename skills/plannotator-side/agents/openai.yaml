@@ -1,0 +1,3 @@
+interface:
+  display_name: "Plannotator Sidebar"
+  short_description: "Annotate the last Codex answer in a WezTerm split"
