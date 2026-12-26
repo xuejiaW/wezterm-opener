@@ -2,17 +2,25 @@ local wezterm = require 'wezterm'
 local windows = wezterm.target_triple:find('windows') ~= nil
 local M = {}
 
+local dirs = {}
+local sep = windows and ';' or ':'
+for dir in (os.getenv('PATH') or ''):gmatch('[^' .. sep .. ']+') do
+  if dir:match('^/') or dir:match('^%a:[/\\]') then table.insert(dirs, dir) end
+end
+
+local function readable(file)
+  local f = io.open(file,'rb')
+  if not f then return false end
+  f:close()
+  return true
+end
+
 local function binary(name, extra)
-  local dirs = {}
-  local sep = windows and ';' or ':'
-  for dir in (os.getenv('PATH') or ''):gmatch('[^' .. sep .. ']+') do
-    if dir:match('^/') or dir:match('^%a:[/\\]') then table.insert(dirs, dir) end
-  end
-  for _,dir in ipairs(extra) do table.insert(dirs, dir) end
-  for _,dir in ipairs(dirs) do
-    local exe = dir .. '/' .. name .. (windows and '.exe' or '')
-    local f = io.open(exe, 'rb')
-    if f then f:close(); return exe end
+  local suffix = '/' .. name .. (windows and '.exe' or '')
+  for _,paths in ipairs({dirs,extra}) do
+    for _,dir in ipairs(paths) do
+      if readable(dir .. suffix) then return dir .. suffix end
+    end
   end
 end
 
@@ -29,14 +37,10 @@ function M.defaults(root)
   if nvim then apps.nvim = {label='Neovim', pane={nvim, '+{line}', '--', '{file}'}} end
   if code then apps.vscode = {label='VS Code', external={code,'{file}'}} end
   if node then
-    local installed = true
     for _,dep in ipairs({'playwright-core','pdfjs-dist','markdown-it'}) do
-      local f = io.open(root .. '/viewer/node_modules/' .. dep .. '/package.json','rb')
-      if f then f:close() else installed = false end
+      if not readable(root .. '/viewer/node_modules/' .. dep .. '/package.json') then return apps end
     end
-    if installed then
-      apps.viewer = {label='Viewer', pane={node, root .. '/viewer/src/viewer.mjs','{file}'}}
-    end
+    apps.viewer = {label='Viewer', pane={node, root .. '/viewer/src/viewer.mjs','{file}'}}
   end
   return apps
 end
