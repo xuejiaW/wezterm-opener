@@ -1,4 +1,5 @@
 import {execFileSync, spawn} from 'node:child_process';
+import {once} from 'node:events';
 import path from 'node:path';
 import {ui} from './i18n.mjs';
 
@@ -28,12 +29,11 @@ if (![WezViewer.Input]::GetConsoleMode($handle, [ref]$mode)) { exit 1 }
 if (![WezViewer.Input]::SetConsoleMode($handle, ($mode -bor 0x0200))) { exit 1 }
 `;
   try {
+    // A cold Windows PowerShell process can take several seconds to compile Add-Type.
     const child = spawn(shell, ['-NoLogo','-NoProfile','-NonInteractive','-Command',script],
-      {stdio:['inherit','ignore','ignore'],timeout:5000});
-    return await new Promise(resolve => {
-      child.once('error', () => resolve(false));
-      child.once('close', code => resolve(code === 0));
-    });
+      {stdio:['inherit','ignore','ignore'],timeout:12000});
+    const [code] = await once(child,'close');
+    return code === 0;
   } catch {
     return false;
   }
