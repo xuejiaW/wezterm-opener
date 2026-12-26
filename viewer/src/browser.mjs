@@ -56,7 +56,8 @@ export function targetFor(cwd, input) {
   const native = /^file:\/\//i.test(input) ? fileURLToPath(input) : input;
   checkPath(native);
   const kind = kindOf(native);
-  const file = realpathSync(path.resolve(cwd, native));
+  // Match fs.promises.realpath in assetFor, including Windows short names.
+  const file = realpathSync.native(path.resolve(cwd, native));
   checkPath(file);
   const meta = statSync(file);
   if (!meta.isFile() || kindOf(file) !== kind || meta.size > limit) {
@@ -169,8 +170,11 @@ export async function hasEditableFocus(page) {
 export async function interact(page, {x,y,delta,to,drag,press,text}) {
   if (press) await page.keyboard.press(press);
   else if (text) await page.keyboard.insertText(text);
-  else if (drag) {
-    if (drag === 'start') {
+  else if (to) {
+    if (!drag || drag === 'start') {
+      // On macOS a drag inside the previous selection moves it instead of
+      // starting another selection. Only reset on the first actual motion.
+      await page.evaluate(() => getSelection()?.removeAllRanges());
       await page.mouse.move(x,y);
       await page.mouse.down();
     }
@@ -180,13 +184,8 @@ export async function interact(page, {x,y,delta,to,drag,press,text}) {
       await page.mouse.up().catch(()=>{});
       throw error;
     }
-    if (drag !== 'end') return;
+    if (drag === 'start' || drag === 'move') return;
     await page.mouse.up();
-  } else if (to) {
-    await page.mouse.move(x,y);
-    await page.mouse.down();
-    try { await page.mouse.move(to.x,to.y,{steps:8}); }
-    finally { await page.mouse.up(); }
   } else if (delta) {
     await page.mouse.move(x,y);
     await page.mouse.wheel(0,delta);
