@@ -167,7 +167,19 @@ test('physical PNG resolution survives clicks, zoom, scroll and pane resize', {t
   assert.equal(await page.evaluate(()=>scrollY),250);
   const scrolled = await capture(small);
   assert.deepEqual(dimensions(scrolled),[500,400]);
-  assert.ok(scrolled.equals(await page.screenshot()),'capture the current scroll position, not the page origin');
+  // The fast PNG encoder uses different compression. Compare every decoded pixel.
+  const samePixels = await page.evaluate(async images => {
+    const pixels = await Promise.all(images.map(async data => {
+      const image = new Image();
+      image.src = 'data:image/png;base64,'+data;
+      await image.decode();
+      const canvas = new OffscreenCanvas(image.width,image.height).getContext('2d');
+      canvas.drawImage(image,0,0);
+      return canvas.getImageData(0,0,image.width,image.height).data;
+    }));
+    return pixels[0].length === pixels[1].length && pixels[0].every((value,i)=>value===pixels[1][i]);
+  }, [scrolled,await page.screenshot()].map(image=>image.toString('base64')));
+  assert.ok(samePixels,'capture the current scroll position, not the page origin');
 });
 
 test('mouse press, release and wheel survive partial reads without leaking keys', () => {
@@ -273,6 +285,7 @@ test('real browser paints CSS, runs JS, scrolls, resizes and renders the termina
       return;
     }
     if(req.url==='/') return res.end('<html><body><textarea></textarea><p>Temporary text for selection</p></body></html>');
+    if(req.url==='/mount') return res.end('<body><script>setTimeout(()=>document.body.textContent="Ready",160)</script>');
     if(req.url==='/redirect.html') return res.writeHead(302,{Location:'http://127.0.0.1:1/blocked.html'}).end();
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
     if(req.url==='/detail.html') return res.end('<title>第二页</title><h1>抵达第二页</h1>');
@@ -285,6 +298,9 @@ test('real browser paints CSS, runs JS, scrolls, resizes and renders the termina
   await once(server,'listening');
   t.after(()=>server.close());
   const loopback='http://127.0.0.1:'+server.address().port;
+  const spa=await openPage(browser,targetFor(cwd,loopback+'/mount'),{width:600,height:400});
+  assert.equal(await spa.page.evaluate(()=>document.body.innerText),'Ready');
+  await spa.context.close();
   const app=await openPage(browser,targetFor(cwd,loopback),{width:600,height:400});
   await app.page.locator('textarea').focus();
   await interact(app.page,{text:'Review 反馈'});

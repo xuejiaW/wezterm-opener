@@ -46,8 +46,10 @@ async function stop() {
   clearInterval(timer);
   clearTimeout(resizeDelay);
   stdin.pause();
-  stdin.setRawMode(false);
   leave();
+  // The helper can still be setting VT input if the pane was closed early.
+  await mouseReady;
+  stdin.setRawMode(false);
   const deadline = setTimeout(() => process.exit(0), 3000);
   await browser?.close().catch(() => {});
   clearTimeout(deadline);
@@ -210,7 +212,8 @@ async function schedule() {
         ? `PNG ${png.readUInt32BE(16)}x${png.readUInt32BE(20)}  CSS ${css.width}x${css.height}  Zoom ${Math.round(zoom*100)}%`
         : '';
       const guide = typing ? ' INPUT  Esc: back to Viewer' :
-        notice || resolution || (mouseReady ? '' : '鼠标输入未启用 · O 浏览器 · Q 退出');
+        notice || resolution || (await mouseReady ? '' : '鼠标输入未启用 · O 浏览器 · Q 退出');
+      if (stopping) return;
       if (lastImage?.live === live && lastImage.guide === guide && lastImage.png.equals(png)) continue;
       const frame = imageFrame(png, size, live, guide, current.target.network || current.target.kind);
       if (!stdout.write(frame)) await once(stdout,'drain');

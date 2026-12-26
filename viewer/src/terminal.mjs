@@ -1,4 +1,4 @@
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawn} from 'node:child_process';
 import path from 'node:path';
 
 const stdout = process.stdout;
@@ -10,7 +10,7 @@ const row = y => esc + '[' + y + ';1H' + esc + '[2K';
 // packets as Win32 mouse records, which libuv's TTY reader ignores.
 // The child inherits only this pane's input handle. No file names or user
 // commands are interpolated. Leaving raw mode clears the VT input flag.
-export function enableMouseInput() {
+export async function enableMouseInput() {
   if (process.platform !== 'win32') return true;
   const shell = path.join(process.env.SystemRoot || 'C:\\Windows',
     'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -27,9 +27,12 @@ if (![WezViewer.Input]::GetConsoleMode($handle, [ref]$mode)) { exit 1 }
 if (![WezViewer.Input]::SetConsoleMode($handle, ($mode -bor 0x0200))) { exit 1 }
 `;
   try {
-    execFileSync(shell, ['-NoLogo','-NoProfile','-NonInteractive','-Command',script],
-      {stdio:['inherit','ignore','pipe'],timeout:5000});
-    return true;
+    const child = spawn(shell, ['-NoLogo','-NoProfile','-NonInteractive','-Command',script],
+      {stdio:['inherit','ignore','ignore'],timeout:5000});
+    return await new Promise(resolve => {
+      child.once('error', () => resolve(false));
+      child.once('close', code => resolve(code === 0));
+    });
   } catch {
     return false;
   }

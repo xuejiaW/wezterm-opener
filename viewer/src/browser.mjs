@@ -2,7 +2,6 @@ import { realpathSync, statSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium } from 'playwright-core';
 
 import {kindOf, documentFor, prepareDocument, pdfResource} from './documents.mjs';
 
@@ -66,6 +65,8 @@ export function targetFor(cwd, input) {
 }
 
 export async function startBrowser() {
+  // Let the terminal show its loading state and set up ConPTY during this import.
+  const {chromium} = await import('playwright-core');
   const first = process.platform === 'darwin' ? ['chrome', 'msedge'] : ['msedge', 'chrome'];
   for (const channel of [...first, undefined]) {
     try {
@@ -96,7 +97,7 @@ async function captureFrame(session, viewport, {pixelWidth,pixelHeight}, density
   const scale = Math.max(width / viewport.width, height / viewport.height);
   const {cssVisualViewport: {pageX, pageY}} = await session.send('Page.getLayoutMetrics');
   const {data} = await session.send('Page.captureScreenshot', {
-    format:'png', fromSurface:true,
+    format:'png', fromSurface:true, optimizeForSpeed:true,
     clip:{x:pageX, y:pageY, width:width/scale, height:height/scale, scale},
   });
   return Buffer.from(data,'base64');
@@ -270,6 +271,15 @@ export async function openPage(browser, target, viewport, onBlocked = () => {}) 
     const response = await page.goto(target.url, {waitUntil:target.network?'domcontentloaded':'load',
       timeout:target.network?30000:10000});
     if (!response?.ok()) throw new Error('预览请求失败');
+    // Local apps may mount after DOMContentLoaded. Avoid sending a full blank
+    // frame and waiting for the next refresh before showing the first content.
+    if (target.network === 'loopback') {
+      await page.waitForFunction(() => !!document.body?.innerText.trim() ||
+        !!document.querySelector('body img, body svg, canvas, video, iframe, input, textarea'),
+        null, {timeout:600}).catch(error => {
+          if (error.name !== 'TimeoutError') throw error;
+        });
+    }
     await page.evaluate(() => Promise.race([document.fonts.ready.then(() => true), new Promise(r => setTimeout(r, 900))]));
     await prepareDocument(page, target.kind);
     const capture = (size, density=1) => captureFrame(session, page.viewportSize(), size, density);
