@@ -21,7 +21,7 @@ if (!stdin.isTTY || !stdout.isTTY) {
   process.exit(1);
 }
 let browser, current, pending = true;
-let size, zoom = 1, scroll = 0, live = false;
+let size, zoom = 1, scroll = 0, liveTimer;
 const requestedScale = Number(process.env.WEZTERM_VIEWER_RENDER_SCALE);
 const density = requestedScale >= 0.5 && requestedScale <= 2 ? requestedScale : 1;
 let showResolution = false;
@@ -31,16 +31,15 @@ const heldKeys = [];
 let busy = false, stopping = false, needSize = true, needsPaint = false;
 let resizeDelay, reloadDelay, settle, afterInput, lastImage;
 let notice = '';
-const pointers = [];
-const watching = new Set();
+const inputs = [];
 
-function unwatch() {
-  for (const file of watching) unwatchFile(file);
-  watching.clear();
+function resetPage() {
+  for (const file of current?.assets ?? []) unwatchFile(file);
   clearTimeout(reloadDelay);
   clearTimeout(settle);
   clearTimeout(afterInput);
-  pointers.length = 0;
+  inputs.length = 0;
+  typing = false;
   focusRequest = undefined;
   heldKeys.length = 0;
 }
@@ -48,8 +47,8 @@ function unwatch() {
 async function stop() {
   if (stopping) return;
   stopping = true;
-  unwatch();
-  clearInterval(timer);
+  resetPage();
+  clearInterval(liveTimer);
   clearTimeout(resizeDelay);
   stdin.pause();
   leave();
@@ -95,9 +94,9 @@ function key(k,raw) {
     else {
       const event=inputEvent(k,raw);
       if (!event) return;
-      const last=pointers.at(-1);
+      const last=inputs.at(-1);
       if (event.text && last?.text) last.text+=event.text;
-      else pointers.push(event);
+      else inputs.push(event);
     }
     return void schedule();
   }
@@ -109,14 +108,16 @@ function key(k,raw) {
     typing=true;
     notice='';
   } else if ((k === 'n' || k === 'p') && current.target.kind === 'pdf') {
-    if (pointers.length < 32) pointers.push({pdf:k === 'n' ? '#next' : '#prev'});
+    if (inputs.length < 32) inputs.push({pdf:k === 'n' ? '#next' : '#prev'});
   } else if (k === 'b' || k === 'f') {
-    if (pointers.length < 32) pointers.push({history:k === 'b' ? 'back' : 'forward'});
+    if (inputs.length < 32) inputs.push({history:k === 'b' ? 'back' : 'forward'});
   } else if (k === 'i') {
     showResolution = !showResolution;
     notice = '';
-  } else if (k === 'l') live = !live;
-  else if (['+', '=', '-', '0'].includes(k)) {
+  } else if (k === 'l') {
+    if (liveTimer) clearInterval(liveTimer);
+    liveTimer = liveTimer ? undefined : setInterval(() => { if (!busy) void schedule(); }, 330);
+  } else if (['+', '=', '-', '0'].includes(k)) {
     zoom = k === '0' ? 1 : Math.min(2, Math.max(.5, zoom + (k === '-' ? -.1 : .1)));
     needSize = true;
   } else {
@@ -132,24 +133,23 @@ function mouse(event) {
   if (!current || !lastImage || stopping || pending || needSize) return;
   const point = mapPointer(event, size, current.page.viewportSize());
   if (!point) return;
-  const last = pointers.at(-1);
+  const last = inputs.at(-1);
   if (point.delta && last?.delta && last.x===point.x && last.y===point.y &&
       Math.sign(point.delta)===Math.sign(last.delta)) last.delta += point.delta;
   else if (point.drag === 'move' && (last?.drag === 'start' || last?.drag === 'move')) {
     last.to = point.to;
-  } else if (pointers.length < 32 || point.drag === 'end') {
+  } else if (inputs.length < 32 || point.drag === 'end') {
     if (!point.delta) {
       typing=false;
       if (current.target.network === 'loopback' && (!point.drag || point.drag==='end')) focusRequest = point;
     }
-    pointers.push(point);
+    inputs.push(point);
   }
   void schedule();
 }
 
 async function load() {
-  unwatch();
-  typing=false;
+  resetPage();
   const previous = current;
   current = undefined;
   await previous?.context.close();
@@ -171,13 +171,31 @@ async function load() {
     void schedule();
   });
   for (const file of current.assets) {
-    watching.add(file);
     watchFile(file, {interval:750, persistent:false}, () => {
       clearTimeout(reloadDelay);
       reloadDelay = setTimeout(reload, 180);
     });
   }
   settle = setTimeout(schedule, 850);
+}
+
+async function applyInput(input) {
+  const {page} = current;
+  notice = '';
+  if (input.pdf) return page.evaluate(id=>document.querySelector(id)?.click(),input.pdf);
+  if (input.history) {
+    notice = await navigateHistory(page,input.history) || '';
+    return;
+  }
+  const info = await interact(page,input);
+  if (info) notice = info;
+  if (input !== focusRequest) return;
+  const editable = await hasEditableFocus(page);
+  // A newer click may have taken ownership of the buffered keys.
+  if (input !== focusRequest) return;
+  typing = editable;
+  focusRequest = undefined;
+  for (const args of heldKeys.splice(0)) key(...args);
 }
 
 async function schedule() {
@@ -207,30 +225,14 @@ async function schedule() {
       }
       // Refresh after a finite batch. More mouse packets can arrive while
       // Chromium is processing the last wheel event or updating a selection.
-      const batch = pointers.length;
-      for (let i=0; i<batch && !stopping && !pending; i++) {
-        const point = pointers.shift();
-        moving = Boolean(point.delta || point.drag === 'start' || point.drag === 'move');
-        notice = '';
-        if (point.pdf) {
-          await current.page.evaluate(id=>document.querySelector(id)?.click(),point.pdf);
-        } else if (point.history) {
-          notice = await navigateHistory(current.page,point.history) || '';
-        } else {
-          const info = await interact(current.page, point);
-          if (info) notice = info;
-          if (point === focusRequest) {
-            const editable = await hasEditableFocus(current.page);
-            if (point === focusRequest) {
-              typing = editable;
-              focusRequest = undefined;
-              for (const args of heldKeys.splice(0)) key(...args);
-            }
-          }
-        }
+      const batch = inputs.splice(0);
+      for (const input of batch) {
+        if (stopping || pending) break;
+        moving = Boolean(input.delta || input.drag === 'start' || input.drag === 'move');
+        await applyInput(input);
       }
       if (stopping || pending) continue;
-      if (moving || batch) {
+      if (moving || batch.length) {
         clearTimeout(afterInput);
         clearTimeout(settle);
         afterInput = setTimeout(schedule, moving ? 150 : 200);
@@ -248,6 +250,7 @@ async function schedule() {
       const guide = typing ? ui.input :
         notice || resolution || (await mouseReady ? '' : ui.mouseUnavailable);
       if (stopping) return;
+      const live = Boolean(liveTimer);
       if (lastImage?.live === live && lastImage.guide === guide && lastImage.png.equals(png)) continue;
       const frame = imageFrame(png, size, live, guide, current.target.network || current.target.kind);
       if (!stdout.write(frame)) await once(stdout,'drain');
@@ -256,7 +259,8 @@ async function schedule() {
   } catch (error) {
     focusRequest = undefined;
     heldKeys.length = 0;
-    live = false;
+    clearInterval(liveTimer);
+    liveTimer = undefined;
     if (!stopping) {
       const reason = error.code === 'ENOENT' ? ui.missingFile :
         error.message.split('\n')[0].slice(0,128);
@@ -268,7 +272,6 @@ async function schedule() {
   }
 }
 
-const timer = setInterval(() => { if (live && !busy) void schedule(); }, 330);
 stdout.on('resize', () => {
   clearTimeout(resizeDelay);
   resizeDelay = setTimeout(() => { needSize = true; void schedule(); }, 150);

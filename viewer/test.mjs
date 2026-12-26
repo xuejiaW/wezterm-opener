@@ -66,7 +66,8 @@ async function runInWezTerm(t, target, {sidebar=false}={}) {
     await writeFile(file,target);
     target = file;
   }
-  const args = sidebar ? ['-e','process.stdin.resume()'] : [path.join(cwd,'src/viewer.mjs'),target];
+  const args = sidebar ? ['-e','console.log("source ready"); process.stdin.resume()']
+    : [path.join(cwd,'src/viewer.mjs'),target];
   const server = spawn('wezterm-mux-server',['--config-file',config,'--',process.execPath,...args],
     {env,windowsHide:true,stdio:'ignore'});
   let error;
@@ -95,7 +96,7 @@ async function runInWezTerm(t, target, {sidebar=false}={}) {
     assert.fail('Expected '+pattern+' in '+output);
   }
   if (sidebar) {
-    await waitFor(''); // Wait for the isolated mux to accept CLI requests.
+    await waitFor('source ready');
     const script = path.join(cwd,'../skills/plannotator-side/scripts/open.mjs');
     execFileSync(process.execPath,[script,'--url',target],{
       env:{...env,WEZTERM_PANE:paneId},windowsHide:true,timeout:12000,stdio:'pipe'
@@ -121,6 +122,10 @@ test('WezTerm passes wheel and click packets to the running viewer',
   const {waitFor,send}=await runInWezTerm(t,'<a style="position:fixed;inset:0">Test</a><script>'+
     'onwheel=()=>document.querySelector("a").href="https://example.invalid/"</script>');
   const guide=ui.webGuide.replace('{live}',ui.live);
+  await waitFor(guide);
+  send('l');
+  await waitFor(ui.webGuide.replace('{live}',ui.pause));
+  send('l');
   await waitFor(guide);
   send('i');
   await waitFor(/PNG \d+x\d+  CSS \d+x\d+  \S+ 100%/);
