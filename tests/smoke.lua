@@ -8,6 +8,7 @@ local function test()
   local resolver = dofile(root .. '/plugin/resolver.lua')
   local launcher = dofile(root .. '/plugin/launcher.lua')
   local windows = wezterm.target_triple:find('windows') ~= nil
+  local primary = wezterm.target_triple:find('apple') and 'SUPER' or 'CTRL'
   local demo = root .. '/viewer/demo/海岸 预览.html'
   local uri = 'file://' .. (windows and '/' or '') .. demo:gsub(' ', '%%20')
   assert(detector.parse(root, uri).file == demo)
@@ -24,6 +25,9 @@ local function test()
   if windows then
     assert(detector.parse(root, [[C:\test\foo.md]]).file == 'C:/test/foo.md')
     assert(not detector.parse(root,'C:/NUL.txt'))
+  else
+    assert(detector.parse(root,'Con.md').file == root .. '/Con.md')
+    assert(detector.parse(root,'~/notes.md').file == wezterm.home_dir .. '/notes.md')
   end
   for name,id in pairs({['a.MD']='nvim',['demo.HTML']='viewer',['m.Js']='nvim',
       ['photo.Png']='viewer',['test.pdf']='viewer',['a.json']='nvim'}) do
@@ -67,13 +71,13 @@ local function test()
   assert(used==1 and #pane.calls==3,'interactive action must ask first')
   wezterm.emit('open-uri',w,pane,'https://example.org/foo.md')
   assert(used==1 and #pane.calls==3)
-  mods='SHIFT|CTRL'
+  mods='SHIFT|' .. primary
   for _,url in ipairs({'https://github.com/x/y/commit/abc','http://localhost:58201/',
       'http://127.0.0.1:4200?x=1#part','http://[::1]:8080/page.md'}) do
     wezterm.emit('open-uri',w,pane,url)
     assert(pane.calls[#pane.calls].args[1]=='viewer' and pane.calls[#pane.calls].args[2]==url)
   end
-  mods='ALT|CTRL'
+  mods='ALT|' .. primary
   wezterm.emit('open-uri',w,pane,'https://example.org/')
   wezterm.emit('open-uri',w,pane,'wez-open:plugin/init.lua')
   assert(used==3 and #pane.calls==7)
@@ -97,6 +101,15 @@ local function test()
     end
   end
   assert(reporting and pickers==3 and #pane.calls==8,'modified clicks must route exactly once')
+
+  -- Existing assignments win even when the user spells Cmd as Super or reverses the order.
+  local custom = {
+    keys={{key='o',mods='ALT|'..primary,action=wezterm.action.Nop}},
+    mouse_bindings={{event={Up={button='Left',streak=1}},mods='OPT|'..primary,action=wezterm.action.Nop}}
+  }
+  dofile(root .. '/plugin/init.lua').apply_to_config(custom,{root=root})
+  assert(#custom.keys==1,'replaced a custom shortcut')
+  assert(#custom.mouse_bindings==#config.mouse_bindings,'duplicated an equivalent mouse binding')
 end
 
 local ok,err = pcall(test)

@@ -12,15 +12,30 @@ local function gestureKey(pane)
   return 'opener-click-' .. tostring(pane:pane_id())
 end
 
+-- WezTerm accepts aliases and arbitrary modifier order in user bindings.
+local aliases = {CMD='SUPER', WIN='SUPER', OPT='ALT', META='ALT'}
+local function modifiers(value)
+  local parts = {}
+  for key in (value or ''):upper():gmatch('[^|%s]+') do
+    parts[#parts+1] = aliases[key] or key
+  end
+  table.sort(parts)
+  return table.concat(parts,'|')
+end
+
 local function bind(config, primary)
   local mouse = config.mouse_bindings or {}
   local function bindClick(mods, reporting, mode)
+    local chord = modifiers(mods)
     for _,phase in ipairs({'Down','Up'}) do
       local bound = false
       for _,entry in ipairs(mouse) do
         local event = entry.event[phase]
-        if event and event.button == 'Left' and event.streak == 1 and entry.mods == mods
-            and (entry.mouse_reporting or false) == reporting then bound = true end
+        if event and event.button == 'Left' and event.streak == 1 and modifiers(entry.mods) == chord
+            and (entry.mouse_reporting or false) == reporting then
+          bound = true
+          break
+        end
       end
       if not bound then
         local up = act.OpenLinkAtMouseCursor
@@ -44,7 +59,7 @@ local function bind(config, primary)
   config.mouse_bindings = mouse
   local keys, mods = config.keys or {}, primary .. '|ALT'
   for _,entry in ipairs(keys) do
-    if entry.key == 'o' and entry.mods == mods then return end
+    if entry.key == 'o' and modifiers(entry.mods) == modifiers(mods) then return end
   end
   table.insert(keys,{key='o',mods=mods,action=act.EmitEvent 'opener-choose'})
   config.keys = keys

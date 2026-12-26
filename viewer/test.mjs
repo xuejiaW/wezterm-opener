@@ -178,6 +178,14 @@ test('no URL credentials, network shares, alternate data streams or unrelated fi
   }
 });
 
+test('Windows device names remain ordinary paths on macOS', () => {
+  for (const name of ['Con.md','PRN.html','aux.png','COM1.pdf']) {
+    // Only a platform-specific restriction should reject the path before the file lookup.
+    assert.throws(()=>targetFor(cwd,name),process.platform==='win32'
+      ? {message:ui.unsupportedPath} : {code:'ENOENT'});
+  }
+});
+
 test('the local resource handler restricts file types and paths', async () => {
   assert.equal(await assetFor(cwd,'/demo/coast.css'),path.join(cwd,'demo','coast.css'));
   for (const s of ['/../outside.js','/%2e%2e/outside.js','/.git/secret.json','/%2Fetc%2Fpasswd',

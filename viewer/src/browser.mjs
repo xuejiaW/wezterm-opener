@@ -34,8 +34,10 @@ function contained(root, target) {
 }
 
 function checkPath(value) {
-  if (!value || CONTROL.test(value) || /^[/\\]{2}/.test(value) ||
-      /:/.test(value.replace(/^[a-z]:[/\\]/i, '')) || /(^|[\\/])(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(value)) {
+  const windows = process.platform === 'win32';
+  const body = windows ? value?.replace(/^[a-z]:[/\\]/i, '') : value;
+  if (!value || CONTROL.test(value) || /^[/\\]{2}/.test(value) || body.includes(':') ||
+      (windows && /(^|[\\/])(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|[\\/]|$)/i.test(body))) {
     throw new Error(ui.unsupportedPath);
   }
 }
