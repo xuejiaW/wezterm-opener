@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Local document viewer for WezTerm",
   "bin": { "wezterm-viewer": "./src/viewer.mjs" },
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=22.13.0" },
   "scripts": { "test": "node --test test.mjs" },
   "dependencies": {
     "markdown-it": "15.2.1",
