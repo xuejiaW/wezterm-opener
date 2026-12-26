@@ -1,0 +1,22 @@
+* {box-sizing: border-box}
+body {background:#f8f6ef; margin:0; color:#183447; font:17px/1.8 system-ui,"Microsoft YaHei",sans-serif}
+main {width:min(740px,88%); margin:auto; padding:4vh 0}
+header,footer {font-size:14px; letter-spacing:.08em}
+header {display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; font-weight:bold}
+a {display:inline-flex; align-items:center; color:inherit; min-height:46px; text-underline-offset:5px}
+#top {scroll-margin-top:4vh}
+button {padding:12px 25px; min-height:48px; cursor:pointer; color:#fff; background:#183447; border:none; border-radius:28px; font:600 16px system-ui,sans-serif}
+.light {display:none}
+.lit {background:#142a3a; color:#f7ecd8}
+.lit .light {display:inline}
+.lit path.light {opacity:.76}
+.lit svg {background:#09223e}
+.lit svg rect:first-of-type {fill:#1f4162}
+.lit button {background:#ffe185; color:#183447}
+.lit section span {color:#fead7c}
+svg {display:block; width:100%; border-radius:4px}
+section {padding:clamp(24px,5vw,48px) 0; border-bottom:1px solid #a5b5b8}
+section span {color:#a33f1d; font:600 14px/1.6 ui-monospace,Consolas,monospace}
+h1,h2 {font:700 clamp(30px,6.3vw,54px)/1.35 Georgia,"Songti SC","SimSun",serif; margin:10px 0}
+p {margin:0; max-width:30em}
+footer {padding-top:18px}

@@ -1,0 +1,30 @@
+# WezTerm 文件打开器
+
+在 WezTerm 里打开文件时，可以指定使用哪个应用，以及在当前窗格的哪个方向启动。每次分屏都创建新窗格，之前打开的文件保持原样。
+
+## 快速使用
+
+1. 在本机终端输出文件路径，例如 `docs/design.md`，带空格的路径请加引号。
+2. Windows 按住 Ctrl + Shift 单击，macOS 按住 Cmd + Shift 单击。Markdown 和代码默认由本地 Neovim 打开，图片、HTML 和 PDF 默认交给 Viewer。
+3. 换一种方式打开时，选中完整路径，再按 Ctrl + Alt + O 或 macOS 的 Cmd + Option + O。没有选中文本时会弹出文件列表，可进入目录或输入路径。
+4. 选中终端应用后，用 V 向右分屏，S 向下，H 向左，K 向上。选择 VS Code 或系统默认应用会直接启动外部程序。
+5. 在 Neovim 中照常编辑、保存并用 `:q` 退出。Viewer 内用 Q 退出、R 刷新、加减号缩放。查看 PDF 时用 P 和 N 翻页。
+
+## 安装
+
+在 GitHub 上克隆本项目。使用 [WezTermConfig](https://github.com/xuejiaW/WezTermConfig) 时，将安装路径放在 `~/Github/wezterm-opener`、`~/Dropbox/Projects/wezterm-opener` 或 Windows 的 `D:/Github/wezterm-opener`。也可通过环境变量 `WEZTERM_OPENER_DIR` 指向本项目。使用自定义配置时，按 [README](README.md#install) 加载 Lua 入口。
+
+仅在需要内置查看器时安装 Node.js 24 LTS 和 Edge 或 Chrome，然后在项目的 viewer 目录中执行以下命令。
+
+```sh
+npm ci --omit=optional --ignore-scripts
+node src/viewer.mjs "demo/海岸 预览.html"
+```
+
+运行 `npm link --ignore-scripts` 可额外安装独立的 `wezterm-viewer` 命令。安装以后重新加载 WezTerm 配置。
+
+## 自定义规则
+
+[默认规则](plugin/resolver.lua) 按顺序匹配。可以在调用 `apply_to_config` 时传入自己的 `rules` 表替换整组规则。把最常用的打开方式放在 `use` 第一项。希望每次都选择时，设置 `ask = true`。匹配方式包括路径通配符和按扩展名推断的 MIME 类型。示例见 [配置说明](README.md#configure)。
+
+打开器只解析本地文件，不读取 Codex 日志。请只打开信任的文件，HTML 中的脚本会运行。Viewer 的文件上限为 32 MiB。查看网页和 Markdown 时，请把引用的本地资源放在文档所在目录或其子目录。

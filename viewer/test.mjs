@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import path from 'node:path';
+import {assetFor,interact,openPage,resizePage,startBrowser,targetFor} from './src/browser.mjs';
+import {clean,decoder,imageFrame,mapPointer,viewport} from './src/terminal.mjs';
+
+const cwd = fileURLToPath(new URL('.',import.meta.url));
+const demo = 'demo/海岸 预览.html';
+const full = path.resolve(cwd, demo);
+const size = {cols:80,rows:32,width:880,height:800};
+
+test('relative, absolute, space, Unicode, file URI all select the same document', () => {
+  for (const arg of [demo,'./'+demo,full,pathToFileURL(full).href]) {
+    assert.equal(targetFor(cwd,arg).file, full);
+  }
+  assert.match(targetFor(cwd,demo).url, /%20/);
+});
+
+test('no shell, remote origins, network shares, alternate data streams or unrelated file types', () => {
+  for (const arg of ['../file.html','/elsewhere.html','./test.mjs','//example.com/doc.html',
+    'https://example.com/test.html','http://127.0.0.1:4000@evil.test/doc.html',
+    'http://127.0.0.1:3000/launch','file://example.com/test.html','data:text/html,hi',
+    '\\\\server\\share\\report.html','report.txt:report.html','report.html\n','foo\x1b[31m.html']) {
+    assert.throws(()=>targetFor(cwd,arg),arg);
+  }
+});
+
+test('the local resource handler restricts file types and paths', async () => {
+  assert.equal(await assetFor(cwd,'/demo/coast.css'),path.join(cwd,'demo','coast.css'));
+  for (const s of ['/../outside.js','/%2e%2e/outside.js','/.git/secret.json','/%2Fetc%2Fpasswd',
+                   '/passwords.txt','/demo/%5Cfile.css','/demo/C%3A/test.html']) {
+    assert.equal(await assetFor(cwd,s),undefined,s);
+  }
+});
+
+test('keys survive split reads', () => {
+  const events=[];
+  const feed = decoder(input=>events.push(input));
+  for (const part of ['\x1b[','A\x1b[6~','R+Q']) feed(part);
+  assert.deepEqual(events,['up','pagedown','r','+','q']);
+  assert.equal(clean('name\x1b\x07.html'),'name.html');
+  assert.deepEqual(viewport(size,2),{width:440,height:400});
+});
+
+test('mouse press, release and wheel survive partial reads without leaking keys', () => {
+  const events=[], keys=[];
+  const feed=decoder(k=>keys.push(k),ev=>events.push(ev));
+  for (const byte of '\x1b[<0;23;5M\x1b[<0;23;5m\x1b[<2;23;5M\x1b[<64;24;7M\x1b[<65;24;7Mq') feed(byte);
+  assert.deepEqual(keys,['q']);
+  assert.deepEqual(events,[{col:23,row:5,delta:0},{col:24,row:7,delta:-1},{col:24,row:7,delta:1}]);
+  assert.deepEqual(mapPointer(events[0],size,viewport(size,1)),{x:247,y:112,delta:0});
+  assert.deepEqual(mapPointer(events[0],size,viewport(size,2)),{x:123,y:56,delta:0});
+  assert.deepEqual(mapPointer({col:1,row:1,delta:0},size,viewport(size,1)),{x:5,y:12,delta:0});
+  assert.deepEqual(mapPointer({col:80,row:32,delta:0},size,viewport(size,1)),{x:874,y:787,delta:0});
+  for (const [col,row] of [[0,3],[16,0],[81,8],[21,33],[21,34]]) {
+    assert.equal(mapPointer({col,row,delta:0},size,viewport(size,1)),undefined);
+  }
+});
+
+test('the image occupies the first row and only the bottom row has controls', () => {
+  for (const live of [false,true]) {
+    const frame = imageFrame(Buffer.from('test'),size,live);
+    assert.ok(frame.startsWith('\x1b[1;1H\x1b[2K\x1b]1337;File=inline=1;width=80;height=32;'));
+    assert.ok(frame.includes('\x07\x1b[33;1H\x1b[2K'));
+    assert.doesNotMatch(frame,/HTML|\.html|100%|点击|LIVE/);
+    assert.ok(frame.includes(live?'L 暂停':'L 动态'));
+  }
+});
+
+test('real browser paints CSS, runs JS, scrolls, resizes and renders the terminal frame', {timeout:45000}, async t => {
+  const browser = await startBrowser();
+  t.after(()=>browser.close());
+  const {page, context, assets} = await openPage(browser,targetFor(cwd,demo),{width:670,height:475});
+  assert.equal(await page.title(),'海岸 · HTML 预览');
+  assert.equal(await page.locator('footer').innerText(),'视口宽度 670 px');
+  assert.equal(await page.locator('body').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(248, 246, 239)');
+  assert.equal(assets.size,2);
+  const picture = await page.screenshot();
+  assert.equal(picture.readUInt32BE(16),670);
+  const frame = imageFrame(picture,size);
+  assert.ok(frame.includes('\x1b]1337;File=inline=1;width=80;height=32;'));
+  assert.ok(frame.includes(picture.toString('base64')+'\x07'));
+  const button=page.getByRole('button');
+  const clickButton=async (element=button) => {
+    const bounds=await element.boundingBox(), viewport=page.viewportSize();
+    const col=1+Math.floor((bounds.x+bounds.width/2)/viewport.width*size.cols);
+    const row=1+Math.floor((bounds.y+bounds.height/2)/viewport.height*size.rows);
+    const clicks=[];
+    const feed=decoder(assert.fail,event=>clicks.push(mapPointer(event,size,viewport)));
+    feed('\x1b[<0;'+col+';'+row+'M\x1b[<0;'+col+';'+row+'m');
+    assert.equal(clicks.length,1);
+    return await interact(page,clicks[0]);
+  };
+  await clickButton();
+  assert.equal(await button.innerText(),'熄灭灯塔');
+  assert.equal(await page.locator('.light').first().isVisible(),true);
+  assert.ok(!picture.equals(await page.screenshot()));
+  await clickButton();
+  assert.equal(await button.innerText(),'点亮灯塔');
+  await clickButton(page.getByRole('link',{name:/沿海岸走/}));
+  assert.match(page.url(),/#walk$/);
+  await page.waitForFunction(()=>window.scrollY>0);
+  await page.goBack({waitUntil:'domcontentloaded'});
+  await page.waitForFunction(()=>window.scrollY===0);
+  assert.ok(!page.url().includes('#'));
+  await interact(page, {x:220,y:230,delta:110});
+  await page.waitForFunction(()=>window.scrollY>0);
+  await page.evaluate(()=>window.scrollBy(0,250));
+  assert.ok(await page.evaluate(()=>window.scrollY)>0);
+  assert.ok(!picture.equals(await page.screenshot()));
+  await resizePage(page,{width:375,height:640});
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await clickButton();
+  assert.equal(await button.innerText(),'熄灭灯塔');
+  assert.equal(await page.locator('footer').innerText(),'视口宽度 375 px');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  assert.equal(await page.evaluate(()=>fetch('https://example.invalid/no.js').then(()=>true,()=>false)),false);
+  await context.close();
+
+  const server=createServer((req,res)=>{
+    if(req.url==='/redirect.html') return res.writeHead(302,{Location:'http://127.0.0.1:1/blocked.html'}).end();
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
+    if(req.url==='/detail.html') return res.end('<title>第二页</title><h1>抵达第二页</h1>');
+    res.end('<title>内网预览</title><style>a{display:block;line-height:60px}</style>'+
+      '<a href="./detail.html">本地链接</a><a target="_blank" href="./detail.html">新窗口</a>'+
+      '<a href="https://example.invalid/not-allowed.html">外部链接</a>'+
+      '<a href="./redirect.html">跳转</a>');
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>server.close());
+  const loopback='http://127.0.0.1:'+server.address().port;
+  const blocked = [];
+  const local=await openPage(browser,targetFor(cwd,loopback+'/doc.html'),{width:500,height:400},s=>blocked.push(s));
+  assert.equal(await local.page.title(),'内网预览');
+  for (const y of [35,95]) {
+    await interact(local.page,{x:41,y});
+    await local.page.waitForURL(loopback+'/detail.html');
+    assert.equal(await local.page.title(),'第二页');
+    assert.equal(local.context.pages().length,1);
+    await local.page.goBack({waitUntil:'domcontentloaded'});
+    assert.equal(await local.page.title(),'内网预览');
+  }
+  assert.match(await interact(local.page,{x:41,y:155}),/按 O/);
+  assert.equal(await local.page.title(),'内网预览');
+  await interact(local.page,{x:41,y:215});
+  await local.page.waitForTimeout(100);
+  assert.equal(blocked.length,1);
+  assert.equal(await local.page.title(),'内网预览');
+  await local.context.close();
+  await assert.rejects(openPage(browser,targetFor(cwd,loopback+'/redirect.html'),{width:500,height:400}));
+});
+
+
+import {mkdtemp, writeFile, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+
+test('Viewer renders local images, Markdown without active content, and multiple PDF pages', {timeout:60000}, async t=>{
+  const tmp=await mkdtemp(path.join(tmpdir(),'opener-'));
+  t.after(()=>rm(tmp,{recursive:true,force:true}));
+  const browser=await startBrowser();
+  t.after(()=>browser.close());
+  const src=await browser.newPage({viewport:{width:500,height:230}});
+  await src.setContent('<style>body{background:#373}</style><p>Preview</p><p style="break-before:page">Page 2</p>');
+  await src.screenshot({path:path.join(tmp,'sample.png')});
+  await src.pdf({path:path.join(tmp,'test.pdf')});
+  await src.close();
+  const view=async name=>openPage(browser,targetFor(cwd,path.join(tmp,name)),{width:320,height:420});
+  const image=await view('sample.png');
+  assert.equal(await image.page.locator('img').evaluate(el=>el.naturalWidth),500);
+  assert.equal(await image.page.locator('img').evaluate(el=>el.width),320);
+  await interact(image.page,{x:100,y:200});
+  assert.equal(await image.page.locator('img').evaluate(el=>el.width),500);
+  await image.context.close();
+  await writeFile(path.join(tmp,'报告 1.md'),'# Hello\n\n![hi](sample.png)\n\n<script>window.bad=true</script>\n\n[X](javascript:alert%281%29)');
+  const doc=await view('报告 1.md');
+  assert.equal(await doc.page.locator('h1').innerText(),'Hello');
+  assert.equal(await doc.page.locator('script,a').count(),0);
+  assert.equal(await doc.page.locator('img').evaluate(el=>el.naturalWidth),500);
+  assert.equal(doc.assets.size,2);
+  await doc.context.close();
+  const pdf=await view('test.pdf');
+  const page=pdf.page;
+  assert.equal(await page.locator('#count').innerText(),'1 / 2');
+  const shot=await page.screenshot();
+  await page.click('#next');
+  await page.waitForFunction(()=>document.querySelector('#count').textContent==='2 / 2');
+  assert.ok(!shot.equals(await page.screenshot()));
+  assert.equal(await page.isDisabled('#next'),true);
+  await pdf.context.close();
+});

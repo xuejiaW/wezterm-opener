@@ -1,0 +1,15 @@
+{
+  "name": "wezterm-viewer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local document viewer for WezTerm",
+  "bin": { "wezterm-viewer": "./src/viewer.mjs" },
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test test.mjs" },
+  "dependencies": {
+    "markdown-it": "15.2.1",
+    "pdfjs-dist": "6.5.438",
+    "playwright-core": "1.66.1"
+  }
+}

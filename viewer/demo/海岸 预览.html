@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>海岸 · HTML 预览</title>
+  <link rel="stylesheet" href="./coast.css">
+</head>
+<body>
+  <main>
+    <header id="top"><a href="#walk">沿海岸走 ↓</a><button type="button" aria-pressed="false">点亮灯塔</button></header>
+    <svg viewBox="0 0 720 450" role="img" aria-label="一轮朝阳升起，灯塔坐落在伸向大海的岩石上。">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1">
+          <stop stop-color="#c4dcec"/><stop offset="1" stop-color="#ffd89e"/>
+        </linearGradient>
+        <linearGradient id="sea" x2="0" y2="1">
+          <stop stop-color="#6599a5"/><stop offset="1" stop-color="#234857"/>
+        </linearGradient>
+      </defs>
+      <rect fill="url(#sky)" width="720" height="304"/>
+      <circle cx="465" cy="210" r="71" fill="#ff7b48"/>
+      <path d="M0 270Q120 230 260 280T510 295T720 245V330H0Z" fill="#88a4a2"/>
+      <path d="M0 311L180 293L265 314L408 292L555 315L680 276L720 280V340H0Z" fill="#51737d"/>
+      <rect fill="url(#sea)" y="309" width="720" height="141"/>
+      <path d="M403 319h121m-98 10h83m-106 11h100m-69 15h86m-94 18h70m-28 20h38" fill="none" stroke="#ffcb93" stroke-width="4"/>
+      <path d="M0 300L120 265L200 268L228 318L291 339L314 361L433 408L457 450H0Z" fill="#183447"/>
+      <path d="M119 266l12-112h30l11 112Z" fill="#fff9e9"/>
+      <path d="M125 206h42l2 24h-47Z" fill="#e86042"/>
+      <path d="M123 154h46v9h-46Zm6-4v-25h34v25Zm-7-30 24-15 24 15Zm17 146v-18h12v18Z" fill="#183447"/>
+      <rect x="136" y="130" width="20" height="15" fill="#ffe185"/>
+      <path class="light" d="M147 135 L720 34 V237 L147 142Z" fill="#fff0a6"/>
+      <circle class="light" cx="146" cy="138" r="11" fill="#fffceb"/>
+      <path d="M303 97q12-4 21 6q6-11 22-8m4-24q8-1 14 5q4-8 13-7" fill="none" stroke="#183447" stroke-width="3"/>
+    </svg>
+    <section id="walk">
+      <span>01 / 02</span>
+      <h1>天亮以前</h1>
+      <p>海面刚有了一点颜色，灯塔还亮着。沿着崖边走，能听见浪花拍在岩石上的声音。</p>
+    </section>
+    <section>
+      <span>02 / 02</span>
+      <h2>再往前走</h2>
+      <p>一群海鸟从头顶越过，在背光的海面上投下一串小小的影子。</p>
+      <a href="#top">回到灯塔 ↑</a>
+    </section>
+    <footer></footer>
+  </main>
+  <script>
+    const button = document.querySelector('button');
+    button.addEventListener('click', () => {
+      const on = document.body.classList.toggle('lit');
+      button.setAttribute('aria-pressed', String(on));
+      button.textContent = on ? '熄灭灯塔' : '点亮灯塔';
+    });
+    const update = () => {
+      document.querySelector('footer').textContent = '视口宽度 ' + innerWidth + ' px';
+    };
+    addEventListener('resize', update);
+    update();
+  </script>
+</body>
+</html>

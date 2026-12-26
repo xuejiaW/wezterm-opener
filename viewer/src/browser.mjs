@@ -1,0 +1,193 @@
+import { realpathSync, statSync } from 'node:fs';
+import { realpath, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { chromium } from 'playwright-core';
+
+import {kindOf, documentFor, prepareDocument, pdfResource} from './documents.mjs';
+
+const LOCAL = 'https://preview.invalid';
+const HTML = /\.html?$/i;
+const RESOURCE = /\.(?:html?|css|m?js|json|svg|png|jpe?g|gif|webp|avif|bmp|ico|woff2?|ttf|otf|wasm|mp[34]|webm|ogg|wav)$/i;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/u;
+const limit = 32 * 1024 * 1024;
+
+function contained(root, target) {
+  const rel = path.relative(root, target);
+  return rel && !path.isAbsolute(rel) && !rel.split(path.sep).includes('..');
+}
+
+function checkPath(value) {
+  if (!value || CONTROL.test(value) || /^[/\\]{2}/.test(value) ||
+      /:/.test(value.replace(/^[a-z]:[/\\]/i, '')) || /(^|[\\/])(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(value)) {
+    throw new Error('不支持这个文件路径');
+  }
+}
+
+export function targetFor(cwd, input) {
+  if (!input || input.length > 4096 || CONTROL.test(input)) throw new Error('无效地址');
+  if (/^https?:/i.test(input)) {
+    const url = new URL(input);
+    if (!/^http:\/\/(?:localhost|127\.0\.0\.1):\d+\//i.test(input) ||
+        !url.port || url.username || url.password || !HTML.test(url.pathname)) {
+      throw new Error('仅支持本机 HTML 文件或带端口的本机预览地址');
+    }
+    return { kind:"html", url: url.href, external: url.href, name: decodeURIComponent(path.posix.basename(url.pathname)) };
+  }
+  checkPath(cwd);
+  if (/^file:\/\/(?!\/)/i.test(input)) throw new Error('仅支持本机文件');
+  const native = /^file:\/\//i.test(input) ? fileURLToPath(input) : input;
+  checkPath(native);
+  const kind = kindOf(native);
+  const file = realpathSync(path.resolve(cwd, native));
+  checkPath(file);
+  const meta = statSync(file);
+  if (!meta.isFile() || kindOf(file) !== kind || meta.size > limit) {
+    throw new Error('请打开 32 MiB 以内、格式匹配的本机文件');
+  }
+  const name = path.basename(file);
+  return { file, kind, root:path.dirname(file), name, external:pathToFileURL(file).href,
+    url:LOCAL + '/' + (kind === 'html' ? encodeURIComponent(name) : '__viewer') };
+}
+
+export async function startBrowser() {
+  const first = process.platform === 'darwin' ? ['chrome', 'msedge'] : ['msedge', 'chrome'];
+  for (const channel of [...first, undefined]) {
+    try {
+      return await chromium.launch({ channel, headless: true, chromiumSandbox: true, timeout: 12000 });
+    } catch (error) {
+      if (process.env.HTML_PREVIEW_DEBUG) console.error(error.message.split('\n')[0]);
+    }
+  }
+  throw new Error('未能启动浏览器，请检查 Edge 或 Chrome 是否已安装');
+}
+
+// Chromium acknowledges a new viewport before the document receives "resize".
+// Let layout and the page's own resize handlers finish before capturing it.
+export async function resizePage(page, viewport, zoom=1) {
+  await page.evaluate(value => { window.viewerZoom = value; }, zoom);
+  await page.setViewportSize(viewport);
+  if (page.url().endsWith('/__viewer')) await page.evaluate(()=>window.dispatchEvent(new Event('resize')));
+  await afterPaint(page);
+}
+
+async function afterPaint(page) {
+  await page.evaluate(() => new Promise(resolve => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
+    setTimeout(() => resolve(false), 300);
+  }));
+}
+
+export async function interact(page, {x,y,delta}) {
+  if (delta) {
+    await page.mouse.move(x,y);
+    await page.mouse.wheel(0,delta);
+  } else {
+    // Let the page handle the click first. Only adapt the link's default
+    // action, so client-side routing and event handlers keep working.
+    await page.evaluate(() => {
+      window.__wezPreviewBlocked = false;
+      if (window.__wezPreviewLinks) return;
+      window.__wezPreviewLinks = true;
+      window.addEventListener('click', event => {
+        if (event.defaultPrevented) return;
+        const a = event.composedPath().find(el => el.matches?.('a[href],area[href]'));
+        if (!a) return;
+        const url = new URL(a.getAttribute('href'), a.baseURI);
+        if (url.protocol === 'javascript:') return;
+        if (url.origin !== location.origin || a.hasAttribute('download')) {
+          event.preventDefault();
+          window.__wezPreviewBlocked = true;
+        } else if (a.target === '_blank' || (!a.target && document.querySelector('base[target="_blank"]'))) {
+          // A local target=_blank link belongs in this split, not a hidden tab.
+          event.preventDefault();
+          location.assign(url.href);
+        }
+      });
+    });
+    await page.mouse.click(x,y);
+  }
+  // A real link may replace the frame during the click.
+  await afterPaint(page).catch(async error => {
+    if (!/navigation|context was destroyed/i.test(error.message)) throw error;
+    await page.waitForLoadState('domcontentloaded');
+  });
+  if (!delta && await page.evaluate(() => window.__wezPreviewBlocked === true)
+      .catch(() => false)) return '外链或下载请按 O 在浏览器中操作';
+}
+
+// Each preview uses a new browser context, with no personal profile or public server.
+// Resolve local assets below the HTML directory, even after following symlinks.
+export async function assetFor(root, pathname) {
+  const parts = decodeURIComponent(pathname).split('/').slice(1);
+  if (parts.some(p => !p || p.startsWith('.') || /[\\:]/.test(p) || CONTROL.test(p))) return;
+  const candidate = path.join(root, ...parts);
+  if (!RESOURCE.test(candidate) || !contained(root, candidate)) return;
+  const file = await realpath(candidate);
+  if (!contained(root, file) || !RESOURCE.test(file)) return;
+  const meta = await stat(file);
+  if (!meta.isFile() || meta.size > limit) return;
+  return file;
+}
+
+export async function openPage(browser, target, viewport, onBlocked = () => {}) {
+  const context = await browser.newContext({
+    viewport, deviceScaleFactor: 1, offline: Boolean(target.file), serviceWorkers: 'block',
+    acceptDownloads: false, reducedMotion: 'reduce', locale: 'zh-CN'
+  });
+  const assets = new Set(target.file ? [target.file] : []);
+  const origin = new URL(target.url).origin;
+  try {
+    await context.routeWebSocket(/.*/, socket => socket.close());
+    await context.route('**/*', async route => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const reject = async () => {
+        if (req.isNavigationRequest()) onBlocked('链接超出预览范围或文件不存在，按 O 打开浏览器');
+        // Aborted navigation leaves the old page usable instead of rendering
+        // Chromium's error screen when a linked file cannot be served.
+        await route.abort('aborted').catch(() => {});
+      };
+      try {
+        if (url.origin !== origin || !['GET', 'HEAD'].includes(req.method())) return await reject();
+        if (target.file) {
+          if (target.kind !== 'html') {
+            if (url.pathname === '/__viewer') {
+              return await route.fulfill(await documentFor(target));
+            }
+            if (req.isNavigationRequest()) return await reject();
+            if (target.kind === 'pdf') {
+              const resource = pdfResource(url.pathname,target);
+              return resource ? await route.fulfill(resource) : await reject();
+            }
+            if (req.resourceType() !== 'image') return await reject();
+            if (target.kind === 'image') {
+              return url.pathname === '/__image' ? await route.fulfill({path:target.file}) : await reject();
+            }
+            if (!/\.(png|jpe?g|svg|gif|webp|bmp|ico|avif)$/i.test(url.pathname)) return await reject();
+          }
+          const file = await assetFor(target.root, url.pathname);
+          if (!file) return await reject();
+          if (assets.size < 128) assets.add(file);
+          // Avoid network requests even for name resolution. The data stays in this process.
+          return await route.fulfill({ path: file, ...(HTML.test(file) && {contentType: 'text/html; charset=utf-8'}) });
+        }
+        // Never follow a redirect to a different server on behalf of a loopback page.
+        const response = await route.fetch({maxRedirects: 0, timeout: 7000});
+        if (response.status() >= 300 && response.status() < 400) return await reject();
+        await route.fulfill({response});
+      } catch { await reject(); }
+    });
+    const page = await context.newPage();
+    context.on('page', other => { if (other !== page) void other.close().catch(() => {}); });
+    page.setDefaultTimeout(6500);
+    const response = await page.goto(target.url, {waitUntil:'load', timeout:10000});
+    if (!response?.ok()) throw new Error('预览请求失败');
+    await page.evaluate(() => Promise.race([document.fonts.ready.then(() => true), new Promise(r => setTimeout(r, 900))]));
+    await prepareDocument(page, target.kind);
+    return {context, page, assets};
+  } catch (error) {
+    await context.close();
+    throw error;
+  }
+}

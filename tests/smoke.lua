@@ -1,0 +1,72 @@
+-- Run with wezterm --config-file /absolute/path/to/tests/smoke.lua show-keys
+local wezterm = require 'wezterm'
+local root = wezterm.config_dir:gsub('\\','/'):gsub('/tests$', '')
+local config = wezterm.config_builder()
+
+local function test()
+  local detector = dofile(root .. '/plugin/detector.lua')
+  local resolver = dofile(root .. '/plugin/resolver.lua')
+  local launcher = dofile(root .. '/plugin/launcher.lua')
+  local windows = wezterm.target_triple:find('windows') ~= nil
+  local demo = root .. '/viewer/demo/海岸 预览.html'
+  local uri = 'file://' .. (windows and '/' or '') .. demo:gsub(' ', '%%20')
+  assert(detector.parse(root, uri).file == demo)
+  assert(detector.exists(demo), 'Chinese path missing')
+  local req = detector.parse(root, './src/file.cpp:13:17')
+  assert(req.file == root .. '/src/file.cpp' and req.line == '13' and req.column == '17')
+  assert(detector.parse(root, '"docs/my doc.md"').file == root .. '/docs/my doc.md')
+  assert(not detector.parse(root, 'file://badhost/etc/file.txt'))
+  assert(not detector.parse(root, 'file:///bad%00name'))
+  assert(not detector.parse(root, 'https://example.com/a.md'))
+  assert(not detector.parse(root, '//example.com/a.md'))
+  assert(not detector.parse(root, 'foo.txt:bar.txt'))
+  assert(not detector.local_path('https://example.com/foo.md'))
+  if windows then
+    assert(detector.parse(root, [[C:\test\foo.md]]).file == 'C:/test/foo.md')
+    assert(not detector.parse(root,'C:/NUL.txt'))
+  end
+  for name,id in pairs({['a.MD']='nvim',['demo.HTML']='viewer',['m.Js']='nvim',
+      ['photo.Png']='viewer',['test.pdf']='viewer',['a.json']='nvim'}) do
+    assert(resolver.resolve(root .. '/' .. name,resolver.defaults)[1] == id, name)
+  end
+  local ids,ask = resolver.resolve('setup.exe',resolver.defaults)
+  assert(ask and ids[1]=='system')
+  assert(resolver.resolve('a+x.md',{{url='a+?.md',use='custom'}})[1]=='custom')
+  assert(resolver.resolve('/docs/note.q',{{url='**/docs/*',mime='text/*',use='x'}},{q='text/plain'})[1]=='x')
+  local pane = {calls={}}
+  function pane:split(options) table.insert(self.calls,options) end
+  local app = {pane={'nvim','+{line}','--','{file}'}}
+  launcher.launch(pane,app,req,{direction='Right'})
+  launcher.launch(pane,app,detector.parse(root,'x %1 & yy.md'),{direction='Right'},'Bottom')
+  assert(#pane.calls==2 and pane.calls[1].args[2]=='+13' and pane.calls[1].direction=='Right')
+  assert(pane.calls[2].direction=='Bottom' and pane.calls[2].args[3]==root .. '/x %1 & yy.md')
+  local apps = launcher.defaults(root)
+  wezterm.log_info('Openers: ' .. table.concat((function()
+    local names={}
+    for name in pairs(apps) do table.insert(names,name) end
+    return names
+  end)(), ', '))
+  dofile(root .. '/plugin/init.lua').apply_to_config(config,{root=root, openers={nvim=app}})
+  -- Check WezTerm accepts the selector and direction options without spawning a GUI.
+  local picker = dofile(root .. '/plugin/picker.lua')
+  local w = {perform_action=function(_,action) assert(action) end}
+  picker.application(w,pane,req,{{label='nvim',id='nvim'}},apps,function() end)
+  picker.files(w,pane,root,function() end)
+  function pane:get_domain_name() return 'local' end
+  function pane:get_current_working_dir() return {scheme='file',file_path=root} end
+  function w:toast_notification(_,text) error(text) end
+  local used = 0
+  function w:perform_action(action) assert(action); used = used+1 end
+  function w:get_selection_text_for_pane() return 'plugin/init.lua' end
+  wezterm.emit('open-uri',w,pane,'wez-open:plugin/init.lua:12')
+  assert(#pane.calls == 3 and pane.calls[3].args[2]=='+12','click did not split')
+  wezterm.emit('opener-choose',w,pane)
+  assert(used==1 and #pane.calls==3,'interactive action must ask first')
+  wezterm.emit('open-uri',w,pane,'https://example.org/foo.md')
+  assert(used==1 and #pane.calls==3)
+end
+
+local ok,err = pcall(test)
+if not ok then wezterm.log_error('TEST FAILURE: ' .. tostring(err))
+else wezterm.log_info('Opener tests passed') end
+return config

@@ -1,0 +1,215 @@
+#!/usr/bin/env node
+import { once } from 'node:events';
+import { spawn } from 'node:child_process';
+import { existsSync, watchFile, unwatchFile } from 'node:fs';
+import path from 'node:path';
+import { interact, openPage, resizePage, startBrowser, targetFor } from './browser.mjs';
+import { decoder, dimensions, enter, imageFrame, leave, mapPointer, message, viewport } from './terminal.mjs';
+
+const [target] = process.argv.slice(2);
+const cwd = process.cwd();
+if (!target || target === '--help') {
+  console.log('Usage: wezterm-viewer <image | file.md | file.html | file.pdf>');
+  process.exit(target ? 0 : 1);
+}
+const {stdin, stdout} = process;
+if (!stdin.isTTY || !stdout.isTTY) {
+  console.error('请在 WezTerm 终端中运行 wezterm-viewer。');
+  process.exit(1);
+}
+let browser, current, pending = true;
+let size, zoom = 1, scroll = 0, live = false;
+let busy = false, stopping = false, needSize = true, needsPaint = false;
+let resizeDelay, reloadDelay, settle, afterInput, lastImage;
+let notice = '';
+const pointers = [];
+const watching = new Set();
+
+function unwatch() {
+  for (const file of watching) unwatchFile(file);
+  watching.clear();
+  clearTimeout(reloadDelay);
+  clearTimeout(settle);
+  clearTimeout(afterInput);
+  pointers.length = 0;
+}
+
+async function stop() {
+  if (stopping) return;
+  stopping = true;
+  unwatch();
+  clearInterval(timer);
+  clearTimeout(resizeDelay);
+  stdin.pause();
+  stdin.setRawMode(false);
+  leave();
+  const deadline = setTimeout(() => process.exit(0), 3000);
+  await browser?.close().catch(() => {});
+  clearTimeout(deadline);
+  process.exitCode = 0;
+}
+
+function reload() {
+  if (pending) return;
+  pending = true;
+  schedule();
+}
+
+function openExternal() {
+  if (!current) return;
+  const url = current.target.external;
+  // Keep the URL one argument even when a directory contains spaces or punctuation.
+  const bin = process.platform === 'darwin' ? '/usr/bin/open' : [
+    ...[process.env['ProgramFiles(x86)'],process.env.ProgramFiles,process.env.LOCALAPPDATA]
+      .filter(Boolean).flatMap(dir => ['Microsoft/Edge/Application/msedge.exe','Google/Chrome/Application/chrome.exe']
+        .map(file => path.join(dir,file)))
+  ].find(existsSync);
+  if (!bin) return;
+  const child = spawn(bin, [url], {stdio:'ignore', detached:true, windowsHide:false, shell:false});
+  child.on('error', () => message('无法打开浏览器。按 R 返回预览。'));
+  child.unref();
+}
+
+function key(k) {
+  if (['q','\x03','\x04'].includes(k)) return void stop();
+  if (k === 'r') return reload();
+  if (!current) return;
+  if (k === 'o') return openExternal();
+  if ((k === 'n' || k === 'p') && current.target.kind === 'pdf') {
+    if (pointers.length < 32) pointers.push({pdf:k === 'n' ? '#next' : '#prev'});
+  } else if (k === 'b') {
+    if (pointers.length < 32) pointers.push({back:true});
+  } else if (k === 'l') live = !live;
+  else if (['+', '=', '-', '0'].includes(k)) {
+    zoom = k === '0' ? 1 : Math.min(2, Math.max(.5, zoom + (k === '-' ? -.1 : .1)));
+    needSize = true;
+  } else {
+    const delta = {j:108,k:-108,up:-108,down:108,' ':size.height*.84,pagedown:size.height*.84,
+      pageup:-size.height*.84, home:-1e8, end:1e8}[k];
+    if (!delta) return;
+    scroll += delta/zoom;
+  }
+  schedule();
+}
+
+function mouse(event) {
+  if (!current || !lastImage || stopping || pending || needSize) return;
+  const point = mapPointer(event, size, current.page.viewportSize());
+  if (!point) return;
+  const last = pointers.at(-1);
+  if (point.delta && last?.delta && last.x===point.x && last.y===point.y &&
+      Math.sign(point.delta)===Math.sign(last.delta)) last.delta += point.delta;
+  else if (pointers.length < 32) pointers.push(point);
+  void schedule();
+}
+
+async function load() {
+  unwatch();
+  const previous = current;
+  current = undefined;
+  await previous?.context.close();
+  scroll = 0;
+  notice = '';
+  lastImage = undefined;
+  message('正在渲染…');
+  const dest = targetFor(cwd, target);
+  browser ??= await startBrowser();
+  if (stopping) return browser.close();
+  current = {...await openPage(browser, dest, viewport(size, zoom), text => {
+    notice = text;
+    void schedule();
+  }), target:dest};
+  if (zoom !== 1) await resizePage(current.page,viewport(size,zoom),zoom);
+  current.page.on('load', () => {
+    clearTimeout(settle);
+    settle = setTimeout(schedule, 300);
+    void schedule();
+  });
+  for (const file of current.assets) {
+    watching.add(file);
+    watchFile(file, {interval:750, persistent:false}, () => {
+      clearTimeout(reloadDelay);
+      reloadDelay = setTimeout(reload, 180);
+    });
+  }
+  settle = setTimeout(schedule, 850);
+}
+
+async function schedule() {
+  if (stopping) return;
+  needsPaint = true;
+  if (busy) return;
+  busy = true;
+  try {
+    while (needsPaint && !stopping) {
+      needsPaint = false;
+      if (needSize) {
+        needSize = false;
+        size = dimensions();
+        lastImage = undefined;
+        if (current && !pending) await resizePage(current.page,viewport(size,zoom),zoom);
+      }
+      if (pending) {
+        pending = false;
+        await load();
+      }
+      if (stopping || pending || !current) continue;
+      if (scroll) {
+        const dy = scroll;
+        scroll = 0;
+        await current.page.evaluate(y => window.scrollBy({top:y,behavior:'instant'}),dy);
+      }
+      while (pointers.length && !stopping && !pending) {
+        const point = pointers.shift();
+        notice = '';
+        if (point.pdf) {
+          await current.page.evaluate(id=>document.querySelector(id)?.click(),point.pdf);
+        } else if (point.back) {
+          const before = current.page.url();
+          await current.page.goBack({waitUntil:'domcontentloaded'});
+          if (before === current.page.url()) notice = '已经在第一页';
+        } else {
+          const info = await interact(current.page, point);
+          if (info) notice = info;
+        }
+        clearTimeout(afterInput);
+        clearTimeout(settle);
+        afterInput = setTimeout(schedule, 200);
+        settle = setTimeout(schedule, 850);
+      }
+      if (stopping || pending) continue;
+      if (current.target.kind === 'pdf') {
+        await current.page.waitForFunction(()=>document.body.dataset.pdf !== 'busy');
+      }
+      const png = await current.page.screenshot({type:'png', timeout:6000});
+      if (stopping || pending) continue;
+      if (lastImage?.live === live && lastImage.notice === notice && lastImage.png.equals(png)) continue;
+      const frame = imageFrame(png, size, live, notice, current.target.kind);
+      if (!stdout.write(frame)) await once(stdout,'drain');
+      lastImage = {png,live,notice};
+    }
+  } catch (error) {
+    live = false;
+    if (!stopping) {
+      const reason = error.code === 'ENOENT' ? '没有找到这个文件，请确认终端当前目录。' :
+        error.message.split('\n')[0].slice(0,128);
+      message(reason + '   R 重试   Q 关闭');
+    }
+  } finally {
+    busy = false;
+    if (pending && !stopping) setImmediate(schedule);
+  }
+}
+
+const timer = setInterval(() => { if (live && !busy) void schedule(); }, 330);
+stdout.on('resize', () => {
+  clearTimeout(resizeDelay);
+  resizeDelay = setTimeout(() => { needSize = true; void schedule(); }, 150);
+});
+for (const signal of ['SIGTERM','SIGHUP','SIGINT']) process.once(signal, stop);
+stdin.on('end', stop);
+stdin.setRawMode(true);
+stdin.setEncoding('utf8');
+stdin.on('data', decoder(key, mouse));
+enter();
+void schedule();
