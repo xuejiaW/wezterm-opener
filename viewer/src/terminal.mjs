@@ -94,7 +94,7 @@ export function imageFrame(png, size, live=false, notice='', kind='html') {
 }
 
 export function decoder(onKey, onMouse=()=>{}) {
-  let pending = '', down, escapeTimer;
+  let pending = '', down, moved, escapeTimer;
   return chunk => {
     clearTimeout(escapeTimer);
     pending += chunk;
@@ -114,12 +114,22 @@ export function decoder(onKey, onMouse=()=>{}) {
           pending = pending.slice(packet[0].length);
           const button = Number(packet[1]);
           const point = {col:Number(packet[2]),row:Number(packet[3]),delta:0};
-          if (button===0 && packet[4]==='M') down=point;
-          else if (down && packet[4]==='m' && (button===0 || button===3)) {
-            // Replay one gesture on release, even when motion packets are coalesced.
-            if (down.col!==point.col || down.row!==point.row) down.to=point;
-            onMouse(down);
+          if (button===0 && packet[4]==='M') {
+            if (moved) onMouse({...down,to:moved,drag:'end'});
+            down=point;
+            moved=undefined;
+          } else if (down && button===32 && packet[4]==='M') {
+            const last = moved || down;
+            if (last.col!==point.col || last.row!==point.row) {
+              onMouse({...down,to:point,drag:moved?'move':'start'});
+              moved=point;
+            }
+          } else if (down && packet[4]==='m' && (button===0 || button===3)) {
+            if (moved) onMouse({...down,to:point,drag:'end'});
+            else if (down.col!==point.col || down.row!==point.row) onMouse({...down,to:point});
+            else onMouse(down);
             down=undefined;
+            moved=undefined;
           } else if (packet[4]==='M' && [64,65].includes(button)) {
             onMouse({...point,delta:button===64?-1:1});
           }
@@ -145,7 +155,7 @@ export function decoder(onKey, onMouse=()=>{}) {
 
 // Both the image and the one-based SGR mouse coordinates start at row 1.
 // Derive the CSS coordinate from the displayed viewport, including zoom and HiDPI.
-export function mapPointer({col,row,delta,to}, size, viewport) {
+export function mapPointer({col,row,delta,to,drag}, size, viewport) {
   if (col<1 || col>size.cols || row<1 || row>size.rows) return;
   const point = {
     x: Math.floor((col-.5)*viewport.width/size.cols),
@@ -153,6 +163,11 @@ export function mapPointer({col,row,delta,to}, size, viewport) {
     delta: delta*Math.max(24,Math.round(3*viewport.height/size.rows))
   };
   if (to) {
+    // A release over the guide must still release Chromium's mouse button.
+    if (drag) {
+      point.drag = drag;
+      to = {...to,col:Math.max(1,Math.min(to.col,size.cols)),row:Math.max(1,Math.min(to.row,size.rows))};
+    }
     point.to = mapPointer(to,size,viewport);
     if (!point.to) return;
   }

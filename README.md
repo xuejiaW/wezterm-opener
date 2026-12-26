@@ -113,6 +113,7 @@ using WezTerm's inline image protocol. No browser launches when you open
 Neovim. The main file and initial local assets are watched for changes.
 
 - **All** — scroll with the wheel or J/K, zoom with +/-/0, R reloads, Q exits.
+  Keyboard scrolling targets the scrollable document under the center of the pane.
 - **Image** — click to toggle between fit and natural size.
 - **PDF** — P/N move between pages. PDF.js runs in Chromium. Encrypted files
   and form editing are unsupported.
@@ -128,6 +129,9 @@ Press **I** to show or hide the PNG resolution, CSS viewport and zoom level.
 Viewer renders at the physical pixel dimensions of the image area by default.
 For example, a 1649 × 1924 image can display a 1203 × 1404 CSS viewport.
 Zoom changes the layout size while the output still fills the same pixel area.
+While scrolling or dragging, Viewer can show the browser's unscaled viewport
+to update the selection or scroll position more often. After 150 ms of
+inactivity it requests a fresh frame at the configured resolution.
 If the WezTerm CLI cannot report pane metrics, Viewer estimates 10 × 22 pixels per cell.
 
 To trade detail for speed, set `WEZTERM_VIEWER_RENDER_SCALE` before launching

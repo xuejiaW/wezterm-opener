@@ -89,15 +89,22 @@ export async function resizePage(page, viewport, zoom=1) {
 
 // Chromium paints the page at the requested density. This keeps the layout,
 // scroll position and mouse coordinates in CSS pixels, even after zooming.
-async function captureFrame(session, viewport, {pixelWidth,pixelHeight}, density) {
+async function captureFrame(session, viewport, {pixelWidth,pixelHeight}, density, moving) {
   const width = Math.round(pixelWidth * density);
   const height = Math.round(pixelHeight * density);
+  const options = {format:'png', fromSurface:true, optimizeForSpeed:true};
+  // A direct surface capture skips layout queries and rescaling while moving.
+  // The next idle frame always uses the requested physical resolution.
+  if (moving && viewport.width <= width && viewport.height <= height) {
+    const {data} = await session.send('Page.captureScreenshot', options);
+    return Buffer.from(data,'base64');
+  }
   // Rounding the CSS viewport can leave the two ratios slightly different.
   // Clip the fractional edge instead of asking WezTerm to stretch the PNG.
   const scale = Math.max(width / viewport.width, height / viewport.height);
   const {cssVisualViewport: {pageX, pageY}} = await session.send('Page.getLayoutMetrics');
   const {data} = await session.send('Page.captureScreenshot', {
-    format:'png', fromSurface:true, optimizeForSpeed:true,
+    ...options,
     clip:{x:pageX, y:pageY, width:width/scale, height:height/scale, scale},
   });
   return Buffer.from(data,'base64');
@@ -108,6 +115,22 @@ async function afterPaint(page) {
     requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
     setTimeout(() => resolve(false), 300);
   }));
+}
+
+export async function scrollPage(page, dy) {
+  await page.evaluate(top => {
+    const options = {top,behavior:'instant'};
+    // Apps such as Plannotator put the document inside a scrolling main pane.
+    let el = document.elementFromPoint(innerWidth/2,innerHeight/2);
+    while (el && el !== document.scrollingElement) {
+      if (el.scrollHeight > el.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(el).overflowY)) {
+        el.scrollBy(options);
+        return;
+      }
+      el = el.parentElement;
+    }
+    window.scrollBy(options);
+  }, dy);
 }
 
 export async function navigateHistory(page, direction) {
@@ -140,10 +163,23 @@ export async function hasEditableFocus(page) {
   });
 }
 
-export async function interact(page, {x,y,delta,to,press,text}) {
+export async function interact(page, {x,y,delta,to,drag,press,text}) {
   if (press) await page.keyboard.press(press);
   else if (text) await page.keyboard.insertText(text);
-  else if (to) {
+  else if (drag) {
+    if (drag === 'start') {
+      await page.mouse.move(x,y);
+      await page.mouse.down();
+    }
+    try {
+      await page.mouse.move(to.x,to.y);
+    } catch (error) {
+      await page.mouse.up().catch(()=>{});
+      throw error;
+    }
+    if (drag !== 'end') return;
+    await page.mouse.up();
+  } else if (to) {
     await page.mouse.move(x,y);
     await page.mouse.down();
     try { await page.mouse.move(to.x,to.y,{steps:8}); }
@@ -151,6 +187,7 @@ export async function interact(page, {x,y,delta,to,press,text}) {
   } else if (delta) {
     await page.mouse.move(x,y);
     await page.mouse.wheel(0,delta);
+    return;
   } else {
     // Let the page handle the click first. Only adapt the link's default
     // action, so client-side routing and event handlers keep working.
@@ -292,7 +329,7 @@ export async function openPage(browser, target, viewport, onBlocked = () => {}) 
     }
     await page.evaluate(() => Promise.race([document.fonts.ready.then(() => true), new Promise(r => setTimeout(r, 900))]));
     await prepareDocument(page, target.kind);
-    const capture = (size, density=1) => captureFrame(session, page.viewportSize(), size, density);
+    const capture = (size, density=1, moving=false) => captureFrame(session, page.viewportSize(), size, density, moving);
     return {context, page, assets, capture};
   } catch (error) {
     await context.close();

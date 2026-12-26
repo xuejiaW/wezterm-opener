@@ -6,7 +6,7 @@ import {execFileSync,spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import path from 'node:path';
-import {assetFor,hasEditableFocus,inputEvent,interact,navigateHistory,openPage,resizePage,startBrowser,targetFor} from './src/browser.mjs';
+import {assetFor,hasEditableFocus,inputEvent,interact,navigateHistory,openPage,resizePage,scrollPage,startBrowser,targetFor} from './src/browser.mjs';
 import {clean,decoder,imageFrame,mapPointer,paneSize,viewport} from './src/terminal.mjs';
 import {selectPane,sessionUrl} from '../skills/plannotator-side/scripts/open.mjs';
 
@@ -30,21 +30,19 @@ test('the sidebar selects its own pane and refuses ambiguous fallbacks', () => {
     'http://user@localhost:9000','http://localhost']) assert.throws(()=>sessionUrl(url));
 });
 
-// The decoder unit test alone cannot detect ConPTY swallowing SGR input.
-test('Windows WezTerm passes wheel and click packets to the running viewer',
-    {skip:process.platform!=='win32',timeout:30000}, async t=>{
+async function runInWezTerm(t, target) {
   const tmp = await mkdtemp(path.join(tmpdir(),'wez-view-'));
   const env = {...process.env,WEZTERM_UNIX_SOCKET:path.join(tmp,'test.sock')};
   delete env.WEZTERM_PANE;
   const config = path.join(tmp,'test.lua');
-  const html = path.join(tmp,'input.html');
   await writeFile(config,"return {unix_domains={{name='test',socket_path=os.getenv('WEZTERM_UNIX_SOCKET')}},initial_cols=92}");
-  // Only a wheel event enables the link. The viewer must then intercept the
-  // click and show its blocked-link notice without leaving the document.
-  await writeFile(html,'<a style="position:fixed;inset:0">Test</a><script>'+
-    'onwheel=()=>document.querySelector("a").href="https://example.invalid/"</script>');
+  if (target.startsWith('<')) {
+    const file = path.join(tmp,'input.html');
+    await writeFile(file,target);
+    target = file;
+  }
   const server = spawn('wezterm-mux-server.exe',['--config-file',config,'--',
-    process.execPath,path.join(cwd,'src/viewer.mjs'),html],{env,windowsHide:true,stdio:'ignore'});
+    process.execPath,path.join(cwd,'src/viewer.mjs'),target],{env,windowsHide:true,stdio:'ignore'});
   let error;
   server.on('error',err=>{error=err;});
   t.after(async()=>{
@@ -70,6 +68,16 @@ test('Windows WezTerm passes wheel and click packets to the running viewer',
     assert.fail('Expected '+pattern+' in '+output);
   }
   const send = text=>cli('send-text','--pane-id','0','--no-paste',text);
+  return {waitFor,send};
+}
+
+// The decoder unit test alone cannot detect ConPTY swallowing SGR input.
+test('Windows WezTerm passes wheel and click packets to the running viewer',
+    {skip:process.platform!=='win32',timeout:30000}, async t=>{
+  // Only a wheel event enables the link. The viewer must then intercept the
+  // click and show its blocked-link notice without leaving the document.
+  const {waitFor,send}=await runInWezTerm(t,'<a style="position:fixed;inset:0">Test</a><script>'+
+    'onwheel=()=>document.querySelector("a").href="https://example.invalid/"</script>');
   await waitFor(/B 返回/);
   send('i');
   await waitFor(/PNG \d+x\d+  CSS \d+x\d+  Zoom 100%/);
@@ -81,6 +89,37 @@ test('Windows WezTerm passes wheel and click packets to the running viewer',
   await waitFor(/B 返回/);
   send('\x1b[<0;8;4M\x1b[<0;8;4m');
   await waitFor(/外链或下载/);
+  send('q');
+  await delay(500);
+});
+
+test('local editor accepts the first key after clicking Comment without pressing T',
+    {skip:process.platform!=='win32',timeout:30000}, async t=>{
+  let typed='';
+  const server=createServer((req,res)=>{
+    if (req.url==='/input') {
+      req.setEncoding('utf8');
+      req.on('data',s=>{typed+=s;});
+      req.on('end',()=>res.end());
+    } else {
+      res.setHeader('Content-Type','text/html');
+      res.end('<button style="position:fixed;inset:0">Comment</button><textarea></textarea><script>'+
+        'const field=document.querySelector("textarea");'+
+        'document.querySelector("button").onclick=()=>{field.focus()};'+
+        'field.oninput=()=>fetch("/input",{method:"POST",body:field.value});</script>');
+    }
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>server.close());
+  const {waitFor,send}=await runInWezTerm(t,'http://127.0.0.1:'+server.address().port);
+  await waitFor(/Click to type/);
+  send('\x1b[<0;8;4M\x1b[<0;8;4mQwerty测试');
+  await waitFor(/INPUT/);
+  for (let i=0;i<40 && !typed.includes('Qwerty测试');i++) await delay(50);
+  assert.match(typed,/Qwerty测试/);
+  send('\x1b');
+  await waitFor(/Click to type/);
   send('q');
   await delay(500);
 });
@@ -150,6 +189,8 @@ test('physical PNG resolution survives clicks, zoom, scroll and pane resize', {t
   const dimensions = png=>[png.readUInt32BE(16),png.readUInt32BE(20)];
   const bounds = await button.boundingBox();
   assert.deepEqual(dimensions(await capture(pane)),[1649,1924]);
+  assert.deepEqual(dimensions(await capture(pane,1,true)),[1203,1404]);
+  assert.deepEqual(dimensions(await capture(pane)),[1649,1924]);
   assert.deepEqual(await button.boundingBox(),bounds);
   assert.equal(await page.locator('footer').innerText(),'视口宽度 1203 px');
   assert.deepEqual(dimensions(await capture(pane,0.5)),[825,962]);
@@ -203,8 +244,24 @@ test('drag selection, mixed case, Chinese text and Escape survive terminal decod
   feed('\x1b[<0;3;5M\x1b[<32;7;5M\x1b[<0;');
   feed('11;5mQ中🙂\x7f\x1b');
   await delay(90);
-  assert.deepEqual(events,[{x:27,y:112,delta:0,to:{x:115,y:112,delta:0}}]);
+  assert.deepEqual(events,[
+    {x:27,y:112,delta:0,drag:'start',to:{x:71,y:112,delta:0}},
+    {x:27,y:112,delta:0,drag:'end',to:{x:115,y:112,delta:0}}
+  ]);
   assert.deepEqual(keys,[{text:'Q'},{text:'中'},{text:'🙂'},{press:'Backspace'},'escape']);
+});
+
+test('drag updates before release, clamps the end and keeps a release-only fallback', () => {
+  const points=[];
+  const feed=decoder(assert.fail,ev=>points.push(mapPointer(ev,size,viewport(size,1))));
+  feed('\x1b[<0;3;5M\x1b[<32;7;5M\x1b[<32;7;5M\x1b[<32;11;5M');
+  assert.deepEqual(points.map(p=>p.drag),['start','move']);
+  assert.equal(points[1].to.x,115);
+  feed('\x1b[<0;13;33m');
+  assert.equal(points[2].drag,'end');
+  assert.equal(points[2].to.y,787);
+  feed('\x1b[<0;3;5M\x1b[<0;11;5m');
+  assert.deepEqual(points[3],{x:27,y:112,delta:0,to:{x:115,y:112,delta:0}});
 });
 
 test('the image occupies the first row and only the bottom row has controls', () => {
@@ -264,8 +321,9 @@ test('real browser paints CSS, runs JS, scrolls, resizes and renders the termina
   await page.waitForFunction(()=>window.scrollY===0);
   await interact(page, {x:220,y:230,delta:110});
   await page.waitForFunction(()=>window.scrollY>0);
-  await page.evaluate(()=>window.scrollBy(0,250));
-  assert.ok(await page.evaluate(()=>window.scrollY)>0);
+  const before=await page.evaluate(()=>window.scrollY);
+  await scrollPage(page,250);
+  assert.ok(await page.evaluate(()=>window.scrollY)>before);
   assert.ok(!picture.equals(await page.screenshot()));
   await resizePage(page,{width:375,height:640});
   await page.evaluate(()=>window.scrollTo(0,0));
@@ -300,6 +358,11 @@ test('real browser paints CSS, runs JS, scrolls, resizes and renders the termina
   const loopback='http://127.0.0.1:'+server.address().port;
   const spa=await openPage(browser,targetFor(cwd,loopback+'/mount'),{width:600,height:400});
   assert.equal(await spa.page.evaluate(()=>document.body.innerText),'Ready');
+  await spa.page.setContent('<main style="position:fixed;inset:0;overflow-y:auto"><div style="height:2000px"></div></main>');
+  await scrollPage(spa.page,180);
+  assert.deepEqual(await spa.page.evaluate(()=>[window.scrollY,document.querySelector('main').scrollTop]),[0,180]);
+  await scrollPage(spa.page,-1e8);
+  assert.equal(await spa.page.evaluate(()=>document.querySelector('main').scrollTop),0);
   await spa.context.close();
   const app=await openPage(browser,targetFor(cwd,loopback),{width:600,height:400});
   assert.equal(await hasEditableFocus(app.page),false);
@@ -323,6 +386,15 @@ test('real browser paints CSS, runs JS, scrolls, resizes and renders the termina
     return response.text();
   }),'Review 反馈');
   const p=await app.page.locator('p').boundingBox();
+  const drag=async (phase,offset)=>interact(app.page,{x:p.x,y:p.y+7,drag:phase,to:{x:p.x+offset,y:p.y+7}});
+  await drag('start',40);
+  const partial=await app.page.evaluate(()=>getSelection().toString());
+  assert.ok(partial.length>0);
+  await drag('move',110);
+  const extended=await app.page.evaluate(()=>getSelection().toString());
+  assert.ok(extended.length>partial.length);
+  await drag('end',110);
+  assert.equal(await app.page.evaluate(()=>getSelection().toString()),extended);
   await interact(app.page,{x:p.x,y:p.y+7,to:{x:p.x+110,y:p.y+7}});
   assert.match(await app.page.evaluate(()=>getSelection().toString()),/Temporary/);
   await app.context.close();

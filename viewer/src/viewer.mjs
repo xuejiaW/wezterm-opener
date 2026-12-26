@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { existsSync, watchFile, unwatchFile } from 'node:fs';
 import path from 'node:path';
-import { hasEditableFocus, inputEvent, interact, navigateHistory, openPage, resizePage, startBrowser, targetFor } from './browser.mjs';
+import { hasEditableFocus, inputEvent, interact, navigateHistory, openPage, resizePage, scrollPage, startBrowser, targetFor } from './browser.mjs';
 import { decoder, dimensions, enableMouseInput, enter, imageFrame, leave, mapPointer, message, viewport } from './terminal.mjs';
 
 const [target] = process.argv.slice(2);
@@ -133,10 +133,12 @@ function mouse(event) {
   const last = pointers.at(-1);
   if (point.delta && last?.delta && last.x===point.x && last.y===point.y &&
       Math.sign(point.delta)===Math.sign(last.delta)) last.delta += point.delta;
-  else if (pointers.length < 32) {
+  else if (point.drag === 'move' && (last?.drag === 'start' || last?.drag === 'move')) {
+    last.to = point.to;
+  } else if (pointers.length < 32 || point.drag === 'end') {
     if (!point.delta) {
       typing=false;
-      if (current.target.network === 'loopback') focusRequest = point;
+      if (current.target.network === 'loopback' && (!point.drag || point.drag==='end')) focusRequest = point;
     }
     pointers.push(point);
   }
@@ -195,13 +197,18 @@ async function schedule() {
         await load();
       }
       if (stopping || pending || !current) continue;
+      let moving = Boolean(scroll);
       if (scroll) {
         const dy = scroll;
         scroll = 0;
-        await current.page.evaluate(y => window.scrollBy({top:y,behavior:'instant'}),dy);
+        await scrollPage(current.page,dy);
       }
-      while (pointers.length && !stopping && !pending) {
+      // Refresh after a finite batch. More mouse packets can arrive while
+      // Chromium is processing the last wheel event or updating a selection.
+      const batch = pointers.length;
+      for (let i=0; i<batch && !stopping && !pending; i++) {
         const point = pointers.shift();
+        moving = Boolean(point.delta || point.drag === 'start' || point.drag === 'move');
         notice = '';
         if (point.pdf) {
           await current.page.evaluate(id=>document.querySelector(id)?.click(),point.pdf);
@@ -219,16 +226,18 @@ async function schedule() {
             }
           }
         }
-        clearTimeout(afterInput);
-        clearTimeout(settle);
-        afterInput = setTimeout(schedule, 200);
-        settle = setTimeout(schedule, 850);
       }
       if (stopping || pending) continue;
+      if (moving || batch) {
+        clearTimeout(afterInput);
+        clearTimeout(settle);
+        afterInput = setTimeout(schedule, moving ? 150 : 200);
+        if (!moving) settle = setTimeout(schedule, 850);
+      }
       if (current.target.kind === 'pdf') {
         await current.page.waitForFunction(()=>document.body.dataset.pdf !== 'busy');
       }
-      const png = await current.capture(size,density);
+      const png = await current.capture(size,density,moving);
       if (stopping || pending) continue;
       const css = current.page.viewportSize();
       const resolution = showResolution
