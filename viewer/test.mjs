@@ -55,19 +55,20 @@ test('the sidebar selects its own pane and refuses ambiguous fallbacks', () => {
     'http://user@localhost:9000','http://localhost']) assert.throws(()=>sessionUrl(url));
 });
 
-async function runInWezTerm(t, target) {
+async function runInWezTerm(t, target, {sidebar=false}={}) {
   const tmp = await mkdtemp(path.join(tmpdir(),'wez-view-'));
   const env = {...process.env,WEZTERM_UNIX_SOCKET:path.join(tmp,'test.sock')};
   delete env.WEZTERM_PANE;
   const config = path.join(tmp,'test.lua');
-  await writeFile(config,"return {unix_domains={{name='test',socket_path=os.getenv('WEZTERM_UNIX_SOCKET')}},initial_cols=92}");
+  await writeFile(config,"return {unix_domains={{name='test',socket_path=os.getenv('WEZTERM_UNIX_SOCKET')}},initial_cols=210}");
   if (target.startsWith('<')) {
     const file = path.join(tmp,'input.html');
     await writeFile(file,target);
     target = file;
   }
-  const server = spawn('wezterm-mux-server',['--config-file',config,'--',
-    process.execPath,path.join(cwd,'src/viewer.mjs'),target],{env,windowsHide:true,stdio:'ignore'});
+  const args = sidebar ? ['-e','process.stdin.resume()'] : [path.join(cwd,'src/viewer.mjs'),target];
+  const server = spawn('wezterm-mux-server',['--config-file',config,'--',process.execPath,...args],
+    {env,windowsHide:true,stdio:'ignore'});
   let error;
   server.on('error',err=>{error=err;});
   t.after(async()=>{
@@ -82,17 +83,33 @@ async function runInWezTerm(t, target) {
     return execFileSync('wezterm',['--config-file',config,'cli','--no-auto-start',...args],
       {env,windowsHide:true,encoding:'utf8',timeout:2500,stdio:['ignore','pipe','pipe']});
   }
+  let paneId = '0';
   async function waitFor(pattern) {
     let output;
     for (let i=0;i<75;i++) {
       await delay(200);
       if (error) throw error;
-      try { output=cli('get-text','--pane-id','0').trim(); } catch (err) { output=err.message; continue; }
+      try { output=cli('get-text','--pane-id',paneId).trim(); } catch (err) { output=err.message; continue; }
       if (typeof pattern==='string' ? output.includes(pattern) : pattern.test(output)) return;
     }
     assert.fail('Expected '+pattern+' in '+output);
   }
-  const send = text=>cli('send-text','--pane-id','0','--no-paste',text);
+  if (sidebar) {
+    await waitFor(''); // Wait for the isolated mux to accept CLI requests.
+    const script = path.join(cwd,'../skills/plannotator-side/scripts/open.mjs');
+    execFileSync(process.execPath,[script,'--url',target],{
+      env:{...env,WEZTERM_PANE:paneId},windowsHide:true,timeout:12000,stdio:'pipe'
+    });
+    const panes = JSON.parse(cli('list','--format','json')).sort((a,b)=>a.left_col-b.left_col);
+    assert.equal(panes.length,2);
+    const [source,right] = panes;
+    assert.equal(String(source.pane_id),paneId);
+    assert.equal(right.tab_id,source.tab_id);
+    assert.ok(right.left_col > source.left_col);
+    assert.ok(Math.abs(right.size.cols / (source.size.cols + right.size.cols) - .45) < .02);
+    paneId = String(right.pane_id);
+  }
+  const send = text=>cli('send-text','--pane-id',paneId,'--no-paste',text);
   return {waitFor,send};
 }
 
@@ -119,7 +136,7 @@ test('WezTerm passes wheel and click packets to the running viewer',
   await delay(500);
 });
 
-test('local editor accepts the first key after clicking Comment without pressing T',
+test('plannotator-side opens a right split and accepts the first key after clicking Comment',
     {timeout:45000}, async t=>{
   let typed='';
   const server=createServer((req,res)=>{
@@ -138,7 +155,7 @@ test('local editor accepts the first key after clicking Comment without pressing
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   t.after(()=>server.close());
-  const {waitFor,send}=await runInWezTerm(t,'http://127.0.0.1:'+server.address().port);
+  const {waitFor,send}=await runInWezTerm(t,'http://127.0.0.1:'+server.address().port,{sidebar:true});
   await waitFor(ui.localGuide);
   send('\x1b[<0;8;4M\x1b[<0;8;4mQwerty测试');
   await waitFor(ui.input);
