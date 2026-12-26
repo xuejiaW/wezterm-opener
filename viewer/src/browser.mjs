@@ -12,6 +12,22 @@ const RESOURCE = /\.(?:html?|css|m?js|json|svg|png|jpe?g|gif|webp|avif|bmp|ico|w
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/u;
 const limit = 32 * 1024 * 1024;
 
+function loopback(host) {
+  return host === 'localhost' || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host);
+}
+
+function webAddress(url) {
+  return ['https:','http:'].includes(url.protocol) && !url.username && !url.password;
+}
+
+// A public page must never get the loopback viewer's local API privileges.
+function publicAddress(url) {
+  const host = url.hostname.replace(/\.$/,'');
+  return webAddress(url) && host.includes('.') && !loopback(host) &&
+    !/(^|\.)(localhost|local|internal|home|lan)$/.test(host) &&
+    !/^(0|10|127|169\.254|172\.(1[6-9]|2\d|3[01])|192\.168|100\.(6[4-9]|[78]\d|9\d|1[01]\d|12[0-7]))\./.test(host);
+}
+
 function contained(root, target) {
   const rel = path.relative(root, target);
   return rel && !path.isAbsolute(rel) && !rel.split(path.sep).includes('..');
@@ -25,14 +41,13 @@ function checkPath(value) {
 }
 
 export function targetFor(cwd, input) {
-  if (!input || input.length > 4096 || CONTROL.test(input)) throw new Error('无效地址');
+  if (!input || input.length > 8192 || CONTROL.test(input)) throw new Error('无效地址');
   if (/^https?:/i.test(input)) {
+    if (!/^https?:\/\/[^/?#\\\s]+/i.test(input) || input.includes('\\')) throw new Error('无效网址');
     const url = new URL(input);
-    if (!/^http:\/\/(?:localhost|127\.0\.0\.1):\d+\//i.test(input) ||
-        !url.port || url.username || url.password || !HTML.test(url.pathname)) {
-      throw new Error('仅支持本机 HTML 文件或带端口的本机预览地址');
-    }
-    return { kind:"html", url: url.href, external: url.href, name: decodeURIComponent(path.posix.basename(url.pathname)) };
+    const local = loopback(url.hostname);
+    if (!webAddress(url) || !(local || publicAddress(url))) throw new Error('请选择公网或本机 HTTP(S) 地址');
+    return { kind:'html', network:local?'loopback':'public', url:url.href, external:url.href, name:url.host };
   }
   checkPath(cwd);
   if (/^file:\/\/(?!\/)/i.test(input)) throw new Error('仅支持本机文件');
@@ -106,8 +121,23 @@ export async function navigateHistory(page, direction) {
   await afterPaint(page);
 }
 
-export async function interact(page, {x,y,delta}) {
-  if (delta) {
+export function inputEvent(key, raw) {
+  const press = {up:'ArrowUp',down:'ArrowDown',left:'ArrowLeft',right:'ArrowRight',
+    delete:'Delete',home:'Home',end:'End','\x7f':'Backspace','\b':'Backspace',
+    '\t':'Tab','\r':'Enter','\n':'Enter'}[key];
+  if (press) return {press};
+  if (raw && !CONTROL.test(raw)) return {text:raw};
+}
+
+export async function interact(page, {x,y,delta,to,press,text}) {
+  if (press) await page.keyboard.press(press);
+  else if (text) await page.keyboard.insertText(text);
+  else if (to) {
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    try { await page.mouse.move(to.x,to.y,{steps:8}); }
+    finally { await page.mouse.up(); }
+  } else if (delta) {
     await page.mouse.move(x,y);
     await page.mouse.wheel(0,delta);
   } else {
@@ -140,7 +170,7 @@ export async function interact(page, {x,y,delta}) {
     if (!/navigation|context was destroyed/i.test(error.message)) throw error;
     await page.waitForLoadState('domcontentloaded');
   });
-  if (!delta && await page.evaluate(() => window.__wezPreviewBlocked === true)
+  if (!delta && !to && !press && !text && await page.evaluate(() => window.__wezPreviewBlocked === true)
       .catch(() => false)) return '外链或下载请按 O 在浏览器中操作';
 }
 
@@ -166,8 +196,15 @@ export async function openPage(browser, target, viewport, onBlocked = () => {}) 
   const assets = new Set(target.file ? [target.file] : []);
   const origin = new URL(target.url).origin;
   try {
-    await context.routeWebSocket(/.*/, socket => socket.close());
-    await context.route('**/*', async route => {
+    await context.routeWebSocket(/.*/, socket => {
+      const endpoint = new URL(socket.url());
+      endpoint.protocol = endpoint.protocol === 'wss:' ? 'https:' : 'http:';
+      if (target.network === 'loopback' && endpoint.origin === origin) socket.connectToServer();
+      else socket.close();
+    });
+    // Keep public browsing on Chromium's network stack (including OS proxy
+    // settings). CDP pauses every redirect hop, unlike route.continue().
+    if (target.network !== 'public') await context.route('**/*', async route => {
       const req = route.request();
       const url = new URL(req.url());
       const reject = async () => {
@@ -177,7 +214,10 @@ export async function openPage(browser, target, viewport, onBlocked = () => {}) 
         await route.abort('aborted').catch(() => {});
       };
       try {
-        if (url.origin !== origin || !['GET', 'HEAD'].includes(req.method())) return await reject();
+        const read = ['GET','HEAD'].includes(req.method());
+        if (url.origin !== origin || (!read && !(target.network === 'loopback' && req.method()==='POST'))) {
+          return await reject();
+        }
         if (target.file) {
           if (target.kind !== 'html') {
             if (url.pathname === '/__viewer') {
@@ -200,20 +240,38 @@ export async function openPage(browser, target, viewport, onBlocked = () => {}) 
           // Avoid network requests even for name resolution. The data stays in this process.
           return await route.fulfill({ path: file, ...(HTML.test(file) && {contentType: 'text/html; charset=utf-8'}) });
         }
-        // Never follow a redirect to a different server on behalf of a loopback page.
-        const response = await route.fetch({maxRedirects: 0, timeout: 7000});
-        if (response.status() >= 300 && response.status() < 400) return await reject();
-        await route.fulfill({response});
+        // Keep local event streams live. Other requests validate redirects before
+        // serving them to the browser (including redirects to private hosts).
+        if (target.network==='loopback' && req.resourceType()==='eventsource') return await route.continue();
+        const response = await route.fetch({maxRedirects:0, timeout:15000});
+        try {
+          const location = response.headers().location;
+          if (location && response.status() >= 300 && response.status() < 400) {
+            const dest = new URL(location,url);
+            if (dest.origin!==origin) return await reject();
+          }
+          await route.fulfill({response});
+        } finally { await response.dispose(); }
       } catch { await reject(); }
     });
     const page = await context.newPage();
     context.on('page', other => { if (other !== page) void other.close().catch(() => {}); });
+    const session = await context.newCDPSession(page);
+    if (target.network === 'public') {
+      session.on('Fetch.requestPaused',({requestId,request})=>{
+        const allow = ['GET','HEAD'].includes(request.method) && publicAddress(new URL(request.url));
+        const send = allow ? session.send('Fetch.continueRequest',{requestId})
+          : session.send('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'});
+        void send.catch(()=>{}); // Context closing.
+      });
+      await session.send('Fetch.enable',{patterns:[{urlPattern:'http://*'},{urlPattern:'https://*'}]});
+    }
     page.setDefaultTimeout(6500);
-    const response = await page.goto(target.url, {waitUntil:'load', timeout:10000});
+    const response = await page.goto(target.url, {waitUntil:target.network?'domcontentloaded':'load',
+      timeout:target.network?30000:10000});
     if (!response?.ok()) throw new Error('预览请求失败');
     await page.evaluate(() => Promise.race([document.fonts.ready.then(() => true), new Promise(r => setTimeout(r, 900))]));
     await prepareDocument(page, target.kind);
-    const session = await context.newCDPSession(page);
     const capture = (size, density=1) => captureFrame(session, page.viewportSize(), size, density);
     return {context, page, assets, capture};
   } catch (error) {

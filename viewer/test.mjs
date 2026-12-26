@@ -6,7 +6,7 @@ import {execFileSync,spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import path from 'node:path';
-import {assetFor,interact,navigateHistory,openPage,resizePage,startBrowser,targetFor} from './src/browser.mjs';
+import {assetFor,inputEvent,interact,navigateHistory,openPage,resizePage,startBrowser,targetFor} from './src/browser.mjs';
 import {clean,decoder,imageFrame,mapPointer,paneSize,viewport} from './src/terminal.mjs';
 
 const cwd = fileURLToPath(new URL('.',import.meta.url));
@@ -76,10 +76,22 @@ test('relative, absolute, space, Unicode, file URI all select the same document'
   assert.match(targetFor(cwd,demo).url, /%20/);
 });
 
-test('no shell, remote origins, network shares, alternate data streams or unrelated file types', () => {
+test('web URLs support public sites and ephemeral local app ports', () => {
+  for (const url of ['http://localhost:57301','http://127.0.0.1:3000/launch',
+      'http://[::1]:8888/?session=x#part']) {
+    const target = targetFor(cwd,url);
+    assert.equal(target.network,'loopback');
+    assert.equal(target.url,new URL(url).href);
+  }
+  const git = 'https://github.com/xuejiaW/wezterm-opener/commit/282a4de';
+  assert.equal(targetFor(cwd,git).network,'public');
+  assert.equal(targetFor(cwd,git).url,git);
+});
+
+test('no URL credentials, network shares, alternate data streams or unrelated file types', () => {
   for (const arg of ['../file.html','/elsewhere.html','./test.mjs','//example.com/doc.html',
-    'https://example.com/test.html','http://127.0.0.1:4000@evil.test/doc.html',
-    'http://127.0.0.1:3000/launch','file://example.com/test.html','data:text/html,hi',
+    'http://192.168.1.1/', 'http://local.test@localhost:5555','http://127.0.0.1:4000@evil.test/doc.html',
+    'file://example.com/test.html','data:text/html,hi',
     '\\\\server\\share\\report.html','report.txt:report.html','report.html\n','foo\x1b[31m.html']) {
     assert.throws(()=>targetFor(cwd,arg),arg);
   }
@@ -157,6 +169,16 @@ test('mouse press, release and wheel survive partial reads without leaking keys'
   }
 });
 
+test('drag selection, mixed case, Chinese text and Escape survive terminal decoding', async ()=>{
+  const events=[], keys=[];
+  const feed=decoder((k,raw)=>keys.push(k==='escape'?k:inputEvent(k,raw)),ev=>events.push(mapPointer(ev,size,viewport(size,1))));
+  feed('\x1b[<0;3;5M\x1b[<32;7;5M\x1b[<0;');
+  feed('11;5mQ中🙂\x7f\x1b');
+  await delay(90);
+  assert.deepEqual(events,[{x:27,y:112,delta:0,to:{x:115,y:112,delta:0}}]);
+  assert.deepEqual(keys,[{text:'Q'},{text:'中'},{text:'🙂'},{press:'Backspace'},'escape']);
+});
+
 test('the image occupies the first row and only the bottom row has controls', () => {
   for (const live of [false,true]) {
     const frame = imageFrame(Buffer.from('test'),size,live);
@@ -227,6 +249,14 @@ test('real browser paints CSS, runs JS, scrolls, resizes and renders the termina
   await context.close();
 
   const server=createServer((req,res)=>{
+    if(req.url==='/submit' && req.method==='POST'){
+      let text='';
+      req.setEncoding('utf8');
+      req.on('data',chunk=>{text+=chunk;});
+      req.on('end',()=>res.end(text));
+      return;
+    }
+    if(req.url==='/') return res.end('<html><body><textarea></textarea><p>Temporary text for selection</p></body></html>');
     if(req.url==='/redirect.html') return res.writeHead(302,{Location:'http://127.0.0.1:1/blocked.html'}).end();
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
     if(req.url==='/detail.html') return res.end('<title>第二页</title><h1>抵达第二页</h1>');
@@ -239,6 +269,17 @@ test('real browser paints CSS, runs JS, scrolls, resizes and renders the termina
   await once(server,'listening');
   t.after(()=>server.close());
   const loopback='http://127.0.0.1:'+server.address().port;
+  const app=await openPage(browser,targetFor(cwd,loopback),{width:600,height:400});
+  await app.page.locator('textarea').focus();
+  await interact(app.page,{text:'Review 反馈'});
+  assert.equal(await app.page.evaluate(async()=>{
+    const response=await fetch('/submit',{method:'POST',body:document.querySelector('textarea').value});
+    return response.text();
+  }),'Review 反馈');
+  const p=await app.page.locator('p').boundingBox();
+  await interact(app.page,{x:p.x,y:p.y+7,to:{x:p.x+110,y:p.y+7}});
+  assert.match(await app.page.evaluate(()=>getSelection().toString()),/Temporary/);
+  await app.context.close();
   const blocked = [];
   const local=await openPage(browser,targetFor(cwd,loopback+'/doc.html'),{width:500,height:400},s=>blocked.push(s));
   assert.equal(await local.page.title(),'内网预览');

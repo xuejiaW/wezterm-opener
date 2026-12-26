@@ -3,13 +3,13 @@ import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { existsSync, watchFile, unwatchFile } from 'node:fs';
 import path from 'node:path';
-import { interact, navigateHistory, openPage, resizePage, startBrowser, targetFor } from './browser.mjs';
+import { inputEvent, interact, navigateHistory, openPage, resizePage, startBrowser, targetFor } from './browser.mjs';
 import { decoder, dimensions, enableMouseInput, enter, imageFrame, leave, mapPointer, message, viewport } from './terminal.mjs';
 
 const [target] = process.argv.slice(2);
 const cwd = process.cwd();
 if (!target || target === '--help') {
-  console.log('Usage: wezterm-viewer <image | file.md | file.html | file.pdf>');
+  console.log('Usage: wezterm-viewer <image | file.md | file.html | file.pdf | http(s)://...>');
   console.log('I: show resolution. WEZTERM_VIEWER_RENDER_SCALE: 0.5 to 2 (default 1, native pixels).');
   process.exit(target ? 0 : 1);
 }
@@ -23,6 +23,7 @@ let size, zoom = 1, scroll = 0, live = false;
 const requestedScale = Number(process.env.WEZTERM_VIEWER_RENDER_SCALE);
 const density = requestedScale >= 0.5 && requestedScale <= 2 ? requestedScale : 1;
 let showResolution = false;
+let typing = false;
 let busy = false, stopping = false, needSize = true, needsPaint = false;
 let resizeDelay, reloadDelay, settle, afterInput, lastImage;
 let notice = '';
@@ -60,10 +61,10 @@ function reload() {
 }
 
 function openExternal() {
-  if (!current) return;
-  const url = current.target.external;
+  let url;
+  try { url = current?.target.external ?? targetFor(cwd,target).external; } catch { return; }
   // Keep the URL one argument even when a directory contains spaces or punctuation.
-  const bin = process.platform === 'darwin' ? '/usr/bin/open' : [
+  const bin = process.platform === 'darwin' ? '/usr/bin/open' : process.platform==='linux' ? 'xdg-open' : [
     ...[process.env['ProgramFiles(x86)'],process.env.ProgramFiles,process.env.LOCALAPPDATA]
       .filter(Boolean).flatMap(dir => ['Microsoft/Edge/Application/msedge.exe','Google/Chrome/Application/chrome.exe']
         .map(file => path.join(dir,file)))
@@ -74,12 +75,26 @@ function openExternal() {
   child.unref();
 }
 
-function key(k) {
+function key(k,raw) {
+  if (typing && current && k !== '\x03') {
+    if (k === 'escape' || k === '\x1d') typing=false;
+    else {
+      const event=inputEvent(k,raw);
+      if (!event) return;
+      const last=pointers.at(-1);
+      if (event.text && last?.text) last.text+=event.text;
+      else pointers.push(event);
+    }
+    return void schedule();
+  }
   if (['q','\x03','\x04'].includes(k)) return void stop();
   if (k === 'r') return reload();
-  if (!current) return;
   if (k === 'o') return openExternal();
-  if ((k === 'n' || k === 'p') && current.target.kind === 'pdf') {
+  if (!current) return;
+  if (k === 't' && current.target.network==='loopback') {
+    typing=true;
+    notice='';
+  } else if ((k === 'n' || k === 'p') && current.target.kind === 'pdf') {
     if (pointers.length < 32) pointers.push({pdf:k === 'n' ? '#next' : '#prev'});
   } else if (k === 'b' || k === 'f') {
     if (pointers.length < 32) pointers.push({history:k === 'b' ? 'back' : 'forward'});
@@ -103,6 +118,7 @@ function mouse(event) {
   if (!current || !lastImage || stopping || pending || needSize) return;
   const point = mapPointer(event, size, current.page.viewportSize());
   if (!point) return;
+  if (!point.delta) typing=false;
   const last = pointers.at(-1);
   if (point.delta && last?.delta && last.x===point.x && last.y===point.y &&
       Math.sign(point.delta)===Math.sign(last.delta)) last.delta += point.delta;
@@ -112,6 +128,7 @@ function mouse(event) {
 
 async function load() {
   unwatch();
+  typing=false;
   const previous = current;
   current = undefined;
   await previous?.context.close();
@@ -192,9 +209,10 @@ async function schedule() {
       const resolution = showResolution
         ? `PNG ${png.readUInt32BE(16)}x${png.readUInt32BE(20)}  CSS ${css.width}x${css.height}  Zoom ${Math.round(zoom*100)}%`
         : '';
-      const guide = notice || resolution || (mouseReady ? '' : '鼠标输入未启用 · O 浏览器 · Q 退出');
+      const guide = typing ? ' INPUT  Esc: back to Viewer' :
+        notice || resolution || (mouseReady ? '' : '鼠标输入未启用 · O 浏览器 · Q 退出');
       if (lastImage?.live === live && lastImage.guide === guide && lastImage.png.equals(png)) continue;
-      const frame = imageFrame(png, size, live, guide, current.target.kind);
+      const frame = imageFrame(png, size, live, guide, current.target.network || current.target.kind);
       if (!stdout.write(frame)) await once(stdout,'drain');
       lastImage = {png,live,guide};
     }
@@ -203,7 +221,7 @@ async function schedule() {
     if (!stopping) {
       const reason = error.code === 'ENOENT' ? '没有找到这个文件，请确认终端当前目录。' :
         error.message.split('\n')[0].slice(0,128);
-      message(reason + '   R 重试   Q 关闭');
+      message(reason + '   R 重试   O 浏览器   Q 关闭');
     }
   } finally {
     busy = false;
