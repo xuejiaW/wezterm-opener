@@ -45,8 +45,6 @@ function M.resolve(file, rules, mime_types)
 end
 
 M.defaults = {
-  {url='https://**', use={'viewer','browser'}},
-  {url='http://**', use={'viewer','browser'}},
   {url='*.md', use={'nvim','viewer','vscode','system'}},
   {url='*.markdown', use={'nvim','viewer','vscode','system'}},
   {mime='text/html', use={'viewer','nvim','vscode','system'}},

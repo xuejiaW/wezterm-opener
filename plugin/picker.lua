@@ -34,7 +34,17 @@ function M.files(window, pane, cwd, select_path)
   },pane)
 end
 
-function M.application(window, pane, request, choices, apps, launch)
+function M.application(window, pane, request, ids, apps, launch)
+  local choices = {}
+  for _,id in ipairs(ids) do
+    local app = apps[id]
+    if app then
+      table.insert(choices,{id=id,label=(app.label or id) .. (app.pane and '  ·  pane' or '  ·  external')})
+    end
+  end
+  if #choices == 0 then
+    return window:toast_notification('WezTerm Opener','No available opener for this file.',nil,4500)
+  end
   window:perform_action(act.InputSelector {
     title='Open with · ' .. (request.label or request.file), choices=choices,
     action=wezterm.action_callback(function(w,p,id)

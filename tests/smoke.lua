@@ -37,6 +37,9 @@ local function test()
   assert(ask and ids[1]=='system')
   assert(resolver.resolve('a+x.md',{{url='a+?.md',use='custom'}})[1]=='custom')
   assert(resolver.resolve('/docs/note.q',{{url='**/docs/*',mime='text/*',use='x'}},{q='text/plain'})[1]=='x')
+  local web = 'https://example.org/file.md'
+  assert(resolver.resolve(web,resolver.defaults)[1]=='viewer')
+  assert(resolver.resolve(web,{{url='https://example.org/**',use='browser'}})[1]=='browser')
   local pane = {calls={}}
   function pane:split(options) table.insert(self.calls,options) end
   local app = {pane={'nvim','+{line}','--','{file}'}}
@@ -54,7 +57,7 @@ local function test()
   -- Check WezTerm accepts the selector and direction options without spawning a GUI.
   local picker = dofile(root .. '/plugin/picker.lua')
   local w = {perform_action=function(_,action) assert(action) end}
-  picker.application(w,pane,req,{{label='nvim',id='nvim'}},apps,function() end)
+  picker.application(w,pane,req,{'nvim'},{nvim=app},function() end)
   picker.files(w,pane,root,function() end)
   function pane:get_domain_name() return 'local' end
   function pane:pane_id() return 111 end
@@ -81,6 +84,12 @@ local function test()
   wezterm.emit('open-uri',w,pane,'https://example.org/')
   wezterm.emit('open-uri',w,pane,'wez-open:plugin/init.lua')
   assert(used==3 and #pane.calls==7)
+  mods=primary
+  wezterm.emit('open-uri',w,pane,'wez-open:.gitignore')
+  assert(used==4 and #pane.calls==7,'unknown file types must ask even on a system click')
+  function w:get_selection_text_for_pane() return '  http://localhost:50888/?session=hidden  ' end
+  wezterm.emit('opener-choose',w,pane)
+  assert(used==5 and #pane.calls==7,'selected URLs must ask once')
   assert(not detector.web_url('https://user:pass@localhost:80/'))
   -- Exercise the actual bound callbacks even if the modifiers have been
   -- released by the time WezTerm asynchronously emits open-uri.
