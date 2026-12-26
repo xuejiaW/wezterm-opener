@@ -3,12 +3,12 @@ import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import {kindOf, documentFor, prepareDocument, pdfResource} from './documents.mjs';
+import {kindOf, isHtml, isImage, documentFor, prepareDocument, pdfResource} from './documents.mjs';
 import {ui} from './i18n.mjs';
 
 const LOCAL = 'https://preview.invalid';
-const HTML = /\.html?$/i;
-const RESOURCE = /\.(?:html?|css|m?js|json|svg|png|jpe?g|gif|webp|avif|bmp|ico|woff2?|ttf|otf|wasm|mp[34]|webm|ogg|wav)$/i;
+const isAsset = name => isHtml(name) || isImage(name) ||
+  /\.(?:css|m?js|json|woff2?|ttf|otf|wasm|mp[34]|webm|ogg|wav)$/i.test(name);
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/u;
 const limit = 32 * 1024 * 1024;
 
@@ -230,12 +230,57 @@ export async function assetFor(root, pathname) {
   const parts = decodeURIComponent(pathname).split('/').slice(1);
   if (parts.some(p => !p || p.startsWith('.') || /[\\:]/.test(p) || CONTROL.test(p))) return;
   const candidate = path.join(root, ...parts);
-  if (!RESOURCE.test(candidate) || !contained(root, candidate)) return;
+  if (!isAsset(candidate) || !contained(root, candidate)) return;
   const file = await realpath(candidate);
-  if (!contained(root, file) || !RESOURCE.test(file)) return;
+  if (!contained(root, file) || !isAsset(file)) return;
   const meta = await stat(file);
   if (!meta.isFile() || meta.size > limit) return;
   return file;
+}
+
+// Synthetic documents expose only their own viewer and the resources it needs.
+async function localResource(target, req, pathname, assets) {
+  if (target.kind !== 'html') {
+    if (pathname === '/__viewer') return documentFor(target);
+    if (req.isNavigationRequest()) return;
+    if (target.kind === 'pdf') return pdfResource(pathname,target);
+    if (req.resourceType() !== 'image') return;
+    if (target.kind === 'image') return pathname === '/__image' ? {path:target.file} : undefined;
+    if (!isImage(pathname)) return;
+  }
+  const file = await assetFor(target.root, pathname);
+  if (!file) return;
+  if (assets.size < 128) assets.add(file);
+  return isHtml(file) ? {path:file,contentType:'text/html; charset=utf-8'} : {path:file};
+}
+
+async function routeLocal(route, target, origin, assets, onBlocked) {
+  const req = route.request();
+  const url = new URL(req.url());
+  const reject = () => {
+    if (req.isNavigationRequest()) onBlocked(ui.blockedLink);
+    return route.abort('aborted').catch(() => {});
+  };
+  if (url.origin !== origin) return reject();
+  const read = ['GET','HEAD'].includes(req.method());
+  try {
+    if (target.file) {
+      if (!read) return reject();
+      const resource = await localResource(target,req,url.pathname,assets);
+      return resource ? await route.fulfill(resource) : reject();
+    }
+    // Only same-origin loopback apps reach this point. Stream events directly
+    // and inspect ordinary redirects before passing them to Chromium.
+    if (!read && req.method() !== 'POST') return reject();
+    if (req.resourceType() === 'eventsource') return await route.continue();
+    const response = await route.fetch({maxRedirects:0, timeout:15000});
+    try {
+      const location = response.headers().location;
+      if (location && response.status() >= 300 && response.status() < 400 &&
+          new URL(location,url).origin !== origin) return reject();
+      await route.fulfill({response});
+    } finally { await response.dispose(); }
+  } catch { await reject(); }
 }
 
 export async function openPage(browser, target, viewport, onBlocked = () => {}) {
@@ -252,61 +297,10 @@ export async function openPage(browser, target, viewport, onBlocked = () => {}) 
       if (target.network === 'loopback' && endpoint.origin === origin) socket.connectToServer();
       else socket.close();
     });
-    // Keep public browsing on Chromium's network stack (including OS proxy
-    // settings). CDP pauses every redirect hop, unlike route.continue().
-    if (target.network !== 'public') await context.route('**/*', async route => {
-      const req = route.request();
-      const url = new URL(req.url());
-      const reject = async () => {
-        if (req.isNavigationRequest()) onBlocked(ui.blockedLink);
-        // Aborted navigation leaves the old page usable instead of rendering
-        // Chromium's error screen when a linked file cannot be served.
-        await route.abort('aborted').catch(() => {});
-      };
-      try {
-        const read = ['GET','HEAD'].includes(req.method());
-        if (url.origin !== origin || (!read && !(target.network === 'loopback' && req.method()==='POST'))) {
-          return await reject();
-        }
-        if (target.file) {
-          if (target.kind !== 'html') {
-            if (url.pathname === '/__viewer') {
-              return await route.fulfill(await documentFor(target));
-            }
-            if (req.isNavigationRequest()) return await reject();
-            if (target.kind === 'pdf') {
-              const resource = pdfResource(url.pathname,target);
-              return resource ? await route.fulfill(resource) : await reject();
-            }
-            if (req.resourceType() !== 'image') return await reject();
-            if (target.kind === 'image') {
-              return url.pathname === '/__image' ? await route.fulfill({path:target.file}) : await reject();
-            }
-            if (!/\.(png|jpe?g|svg|gif|webp|bmp|ico|avif)$/i.test(url.pathname)) return await reject();
-          }
-          const file = await assetFor(target.root, url.pathname);
-          if (!file) return await reject();
-          if (assets.size < 128) assets.add(file);
-          // Avoid network requests even for name resolution. The data stays in this process.
-          return await route.fulfill({ path: file, ...(HTML.test(file) && {contentType: 'text/html; charset=utf-8'}) });
-        }
-        // Keep local event streams live. Other requests validate redirects before
-        // serving them to the browser (including redirects to private hosts).
-        if (target.network==='loopback' && req.resourceType()==='eventsource') return await route.continue();
-        const response = await route.fetch({maxRedirects:0, timeout:15000});
-        try {
-          const location = response.headers().location;
-          if (location && response.status() >= 300 && response.status() < 400) {
-            const dest = new URL(location,url);
-            if (dest.origin!==origin) return await reject();
-          }
-          await route.fulfill({response});
-        } finally { await response.dispose(); }
-      } catch { await reject(); }
-    });
     const page = await context.newPage();
     context.on('page', other => { if (other !== page) void other.close().catch(() => {}); });
     const session = await context.newCDPSession(page);
+    // CDP checks each public redirect while preserving Chromium's proxy settings.
     if (target.network === 'public') {
       session.on('Fetch.requestPaused',({requestId,request})=>{
         const allow = ['GET','HEAD'].includes(request.method) && publicAddress(new URL(request.url));
@@ -315,6 +309,8 @@ export async function openPage(browser, target, viewport, onBlocked = () => {}) 
         void send.catch(()=>{}); // Context closing.
       });
       await session.send('Fetch.enable',{patterns:[{urlPattern:'http://*'},{urlPattern:'https://*'}]});
+    } else {
+      await context.route('**/*',route => routeLocal(route,target,origin,assets,onBlocked));
     }
     page.setDefaultTimeout(6500);
     const response = await page.goto(target.url, {waitUntil:target.network?'domcontentloaded':'load',

@@ -19,11 +19,14 @@ const style = '<meta charset="utf-8"><style>' +
   'nav{display:flex;gap:1em;align-items:center;justify-content:center;padding:.5em}button{padding:.35em 1em}' +
   'canvas{display:block;margin:auto;box-shadow:0 0 0 1px #8886}</style>';
 
+export const isHtml = name => /\.html?$/i.test(name);
+export const isImage = name => /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i.test(name);
+
 export function kindOf(name) {
-  if (/\.html?$/i.test(name)) return 'html';
+  if (isHtml(name)) return 'html';
   if (/\.(md|markdown)$/i.test(name)) return 'markdown';
   if (/\.pdf$/i.test(name)) return 'pdf';
-  if (/\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i.test(name)) return 'image';
+  if (isImage(name)) return 'image';
   throw new Error(ui.unsupportedType);
 }
 
