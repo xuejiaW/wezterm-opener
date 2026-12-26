@@ -1,26 +1,19 @@
 #!/usr/bin/env node
-import {execFileSync, spawn} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {existsSync, readdirSync, realpathSync} from 'node:fs';
+import {readdirSync, realpathSync} from 'node:fs';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {createInterface} from 'node:readline';
 import {fileURLToPath} from 'node:url';
 import {parseArgs, stripVTControlCharacters} from 'node:util';
+import {cli, listPanes} from '../../../viewer/src/wezterm.mjs';
 
 const viewer = fileURLToPath(new URL('../../../viewer/src/viewer.mjs', import.meta.url));
-const exe = process.platform === 'win32' ? 'wezterm.exe' : 'wezterm';
-const bin = process.env.WEZTERM_EXECUTABLE_DIR ? path.join(process.env.WEZTERM_EXECUTABLE_DIR, exe) : exe;
-
-function cli(env, ...args) {
-  return execFileSync(bin, ['cli','--no-auto-start',...args], {
-    env, encoding:'utf8', timeout:5000, windowsHide:true, stdio:['ignore','pipe','pipe']
-  }).trim();
-}
 
 function connections() {
   const env = process.env;
-  const list = env => JSON.parse(cli(env,'list','--format','json')).map(pane => ({env,pane}));
+  const list = env => listPanes(env).map(pane => ({env,pane}));
   try { return list(env); }
   catch (error) {
     // Codex can outlive the GUI that supplied its socket and pane ID.
@@ -56,11 +49,10 @@ export function sessionUrl(value) {
 
 async function main() {
   const {values} = parseArgs({options:{url:{type:'string'},'pane-id':{type:'string'},stdin:{type:'boolean'}}});
-  if (!existsSync(viewer)) throw new Error('Link the skill directory from the wezterm-opener checkout.');
   const {env,pane} = selectPane(connections(),values['pane-id']);
   const open = address => {
-    const id = cli(env,'split-pane','--pane-id',String(pane.pane_id),'--right','--percent','45',
-      '--',process.execPath,viewer,sessionUrl(address));
+    const id = cli(env,['split-pane','--pane-id',String(pane.pane_id),'--right','--percent','45',
+      '--',process.execPath,viewer,sessionUrl(address)]);
     console.error('Plannotator opened in WezTerm pane '+id);
     return id;
   };
@@ -81,8 +73,7 @@ async function main() {
       // pending feedback time to arrive before ending only our own server.
       timer = setInterval(() => {
         try {
-          const panes = JSON.parse(cli(env,'list','--format','json'));
-          if (panes.some(p => String(p.pane_id) === id)) { missingSince = undefined; return; }
+          if (listPanes(env).some(p => String(p.pane_id) === id)) { missingSince = undefined; return; }
           missingSince ??= Date.now();
           if (Date.now()-missingSince >= 5000) child.kill();
         } catch { /* A transient CLI failure is not a dismissal. */ }

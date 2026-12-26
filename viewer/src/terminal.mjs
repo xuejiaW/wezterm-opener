@@ -1,7 +1,8 @@
-import {execFileSync, spawn} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import path from 'node:path';
 import {ui} from './i18n.mjs';
+import {listPanes} from './wezterm.mjs';
 
 const stdout = process.stdout;
 export const esc = '\x1b';
@@ -42,11 +43,7 @@ if (![WezViewer.Input]::SetConsoleMode($handle, ($mode -bor 0x0200))) { exit 1 }
 export function dimensions() {
   let metrics;
   try {
-    const exe = process.platform === 'win32' ? 'wezterm.exe' : 'wezterm';
-    const bin = process.env.WEZTERM_EXECUTABLE_DIR ? path.join(process.env.WEZTERM_EXECUTABLE_DIR, exe) : exe;
-    const all = JSON.parse(execFileSync(bin, ['cli', '--no-auto-start', 'list','--format','json'],
-      {encoding:'utf8', windowsHide: true, timeout: 2000, stdio:['ignore','pipe','ignore']}));
-    metrics = all.find(p => String(p.pane_id) === process.env.WEZTERM_PANE)?.size;
+    metrics = listPanes().find(p => String(p.pane_id) === process.env.WEZTERM_PANE)?.size;
   } catch { /* The CLI isn't required to display an image. */ }
   return paneSize(stdout.columns || 80, stdout.rows || 32, metrics);
 }
