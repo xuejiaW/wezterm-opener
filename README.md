@@ -158,8 +158,9 @@ that require third-party navigation. URL filters are not a network sandbox.
 
 For local apps, open `http://localhost:PORT/`, `127.0.0.1` or `[::1]` with an
 HTTP(S) scheme. The app can use same-origin GET, HEAD, POST, event streams and
-WebSockets. Drag and release to select text. Click a comment field, press T
-to enter typing mode, and press Esc to return to Viewer shortcuts. Press L
+WebSockets. Drag to select text. Clicking an editable field or a button that
+focuses one enters typing mode automatically. Press Esc to return to Viewer
+shortcuts. T still enables typing manually for custom editors. Press L
 to periodically refresh the display of changing content.
 
 ### Plannotator in a right split

@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { existsSync, watchFile, unwatchFile } from 'node:fs';
 import path from 'node:path';
-import { inputEvent, interact, navigateHistory, openPage, resizePage, startBrowser, targetFor } from './browser.mjs';
+import { hasEditableFocus, inputEvent, interact, navigateHistory, openPage, resizePage, startBrowser, targetFor } from './browser.mjs';
 import { decoder, dimensions, enableMouseInput, enter, imageFrame, leave, mapPointer, message, viewport } from './terminal.mjs';
 
 const [target] = process.argv.slice(2);
@@ -24,6 +24,8 @@ const requestedScale = Number(process.env.WEZTERM_VIEWER_RENDER_SCALE);
 const density = requestedScale >= 0.5 && requestedScale <= 2 ? requestedScale : 1;
 let showResolution = false;
 let typing = false;
+let focusRequest;
+const heldKeys = [];
 let busy = false, stopping = false, needSize = true, needsPaint = false;
 let resizeDelay, reloadDelay, settle, afterInput, lastImage;
 let notice = '';
@@ -37,6 +39,8 @@ function unwatch() {
   clearTimeout(settle);
   clearTimeout(afterInput);
   pointers.length = 0;
+  focusRequest = undefined;
+  heldKeys.length = 0;
 }
 
 async function stop() {
@@ -78,6 +82,12 @@ function openExternal() {
 }
 
 function key(k,raw) {
+  // A comment button can create and focus its editor in the same click.
+  // Don't let a fast first keystroke run a Viewer shortcut in the meantime.
+  if (focusRequest && k !== '\x03') {
+    heldKeys.push([k,raw]);
+    return;
+  }
   if (typing && current && k !== '\x03') {
     if (k === 'escape' || k === '\x1d') typing=false;
     else {
@@ -120,11 +130,16 @@ function mouse(event) {
   if (!current || !lastImage || stopping || pending || needSize) return;
   const point = mapPointer(event, size, current.page.viewportSize());
   if (!point) return;
-  if (!point.delta) typing=false;
   const last = pointers.at(-1);
   if (point.delta && last?.delta && last.x===point.x && last.y===point.y &&
       Math.sign(point.delta)===Math.sign(last.delta)) last.delta += point.delta;
-  else if (pointers.length < 32) pointers.push(point);
+  else if (pointers.length < 32) {
+    if (!point.delta) {
+      typing=false;
+      if (current.target.network === 'loopback') focusRequest = point;
+    }
+    pointers.push(point);
+  }
   void schedule();
 }
 
@@ -195,6 +210,14 @@ async function schedule() {
         } else {
           const info = await interact(current.page, point);
           if (info) notice = info;
+          if (point === focusRequest) {
+            const editable = await hasEditableFocus(current.page);
+            if (point === focusRequest) {
+              typing = editable;
+              focusRequest = undefined;
+              for (const args of heldKeys.splice(0)) key(...args);
+            }
+          }
         }
         clearTimeout(afterInput);
         clearTimeout(settle);
@@ -220,6 +243,8 @@ async function schedule() {
       lastImage = {png,live,guide};
     }
   } catch (error) {
+    focusRequest = undefined;
+    heldKeys.length = 0;
     live = false;
     if (!stopping) {
       const reason = error.code === 'ENOENT' ? '没有找到这个文件，请确认终端当前目录。' :

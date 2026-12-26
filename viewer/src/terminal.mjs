@@ -85,7 +85,7 @@ export function imageFrame(png, size, live=false, notice='', kind='html') {
   const image = row(1)+esc+']1337;File=inline=1;width='+cols+';height='+rows+
     ';preserveAspectRatio=0;doNotMoveCursor=1;size='+png.length+':'+png.toString('base64')+'\x07';
   const guide = notice ? ' '+clean(notice) :
-    kind === 'loopback' ? ' Drag select  T type  Esc done  B/F  R  O  Q' :
+    kind === 'loopback' ? ' Drag select  Click to type  Esc done  T  B/F  R  O  Q' :
     kind === 'pdf' ? ' P/N pages   +/- zoom   R reload   Q quit' :
     kind === 'image' ? ' Click fit/1:1   +/- zoom   R reload   Q quit' :
     cols >= 64 ? ' 单击  滚轮  +/-  B 返回  F 前进  R 刷新  L '+(live?'暂停':'动态')+'  O 外部  Q 关闭' :

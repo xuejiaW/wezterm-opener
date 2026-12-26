@@ -130,6 +130,16 @@ export function inputEvent(key, raw) {
   if (raw && !CONTROL.test(raw)) return {text:raw};
 }
 
+export async function hasEditableFocus(page) {
+  return page.evaluate(() => {
+    let el = document.activeElement;
+    while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+    if (!el || el.matches(':disabled') || el.readOnly) return false;
+    return el.isContentEditable || el.tagName === 'TEXTAREA' ||
+      (el.tagName === 'INPUT' && ['text','search','email','url','tel','password','number'].includes(el.type));
+  });
+}
+
 export async function interact(page, {x,y,delta,to,press,text}) {
   if (press) await page.keyboard.press(press);
   else if (text) await page.keyboard.insertText(text);

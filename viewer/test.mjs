@@ -6,7 +6,7 @@ import {execFileSync,spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import path from 'node:path';
-import {assetFor,inputEvent,interact,navigateHistory,openPage,resizePage,startBrowser,targetFor} from './src/browser.mjs';
+import {assetFor,hasEditableFocus,inputEvent,interact,navigateHistory,openPage,resizePage,startBrowser,targetFor} from './src/browser.mjs';
 import {clean,decoder,imageFrame,mapPointer,paneSize,viewport} from './src/terminal.mjs';
 import {selectPane,sessionUrl} from '../skills/plannotator-side/scripts/open.mjs';
 
@@ -302,7 +302,21 @@ test('real browser paints CSS, runs JS, scrolls, resizes and renders the termina
   assert.equal(await spa.page.evaluate(()=>document.body.innerText),'Ready');
   await spa.context.close();
   const app=await openPage(browser,targetFor(cwd,loopback),{width:600,height:400});
+  assert.equal(await hasEditableFocus(app.page),false);
+  await app.page.evaluate(()=>{
+    const input = document.body.appendChild(document.createElement('input'));
+    input.readOnly = true;
+    input.focus();
+  });
+  assert.equal(await hasEditableFocus(app.page),false);
+  await app.page.evaluate(()=>{
+    const editor = document.body.appendChild(document.createElement('div'));
+    editor.contentEditable = 'true';
+    editor.focus();
+  });
+  assert.equal(await hasEditableFocus(app.page),true);
   await app.page.locator('textarea').focus();
+  assert.equal(await hasEditableFocus(app.page),true);
   await interact(app.page,{text:'Review 反馈'});
   assert.equal(await app.page.evaluate(async()=>{
     const response=await fetch('/submit',{method:'POST',body:document.querySelector('textarea').value});

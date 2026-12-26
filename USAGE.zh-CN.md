@@ -37,7 +37,7 @@ macOS 或 Linux 可执行 `ln -s "$PWD/skills/plannotator-side" ~/.codex/skills/
 
 在 WezTerm 里的 Codex 输入 **`$plannotator-side`**。它会启动本地批注服务，直接在右侧 45% 的窗格打开页面并等待反馈。原来的 `$plannotator-last` 和浏览器偏好保持不变。
 
-拖选一段文字，点击 Comment。输入框聚焦后按 T 输入批注，按 Esc 退出输入模式，再点 Save 和 Send Feedback。动态页面可按 L 定期重绘。直接按 Q 关闭窗格时，脚本会等几秒再取消它启动的批注会话。
+拖选一段文字，点击 Comment。输入框聚焦后底栏会显示 INPUT，可以直接输入批注。按 Esc 退出输入模式，再点 Save 和 Send Feedback。特殊编辑器仍可用 T 手动进入输入模式。动态页面可按 L 定期重绘。在查看模式下直接按 Q 关闭窗格时，脚本会等几秒再取消它启动的批注会话。
 
 也可以手动运行 `plannotator last --browser none`，再按 Ctrl + Shift 单击输出的本地地址。已有会话可以用 `node skills/plannotator-side/scripts/open.mjs --url <本地地址>` 打开，反馈仍由原命令接收。若无法确定在哪个窗格旁打开，可加 `--pane-id <编号>`。
 
