@@ -39,7 +39,7 @@ macOS 或 Linux 可执行 `ln -s "$PWD/skills/plannotator-side" ~/.codex/skills/
 
 拖选一段文字，点击 Comment。输入框聚焦后底栏会显示 INPUT 或“输入模式”，可以直接输入批注。按 Esc 退出输入模式，再点 Save 和 Send Feedback。特殊编辑器仍可用 T 手动进入输入模式。动态页面可按 L 定期重绘。在查看模式下直接按 Q 关闭窗格时，脚本会等几秒再取消它启动的批注会话。
 
-也可以手动运行 `plannotator last --browser none`，再按 Ctrl + Shift 单击输出的本地地址。已有会话可以用 `node skills/plannotator-side/scripts/open.mjs --url <本地地址>` 打开，反馈仍由原命令接收。若无法确定在哪个窗格旁打开，可加 `--pane-id <编号>`。
+也可以手动运行 `plannotator last --browser none`，再按 Ctrl + Shift 单击输出的本地地址，macOS 使用 Cmd + Shift。已有会话可以用 `node skills/plannotator-side/scripts/open.mjs --url <本地地址>` 打开，反馈仍由原命令接收。若无法确定在哪个窗格旁打开，可加 `--pane-id <编号>`。
 
 ## 查看器语言
 
@@ -71,7 +71,7 @@ config.set_environment_variables.WEZTERM_VIEWER_LANG = 'zh-CN'
 
 在 GitHub 上克隆本项目。使用 [WezTermConfig](https://github.com/xuejiaW/WezTermConfig) 时，将安装路径放在 `~/Github/wezterm-opener`、`~/Dropbox/Projects/wezterm-opener` 或 Windows 的 `D:/Github/wezterm-opener`。也可通过环境变量 `WEZTERM_OPENER_DIR` 指向本项目。使用自定义配置时，按 [README](README.md#install) 加载 Lua 入口。
 
-仅在需要内置查看器时安装 Node.js 24 LTS 和 Edge 或 Chrome，然后在项目的 viewer 目录中执行以下命令。
+内置查看器推荐使用 Node.js 24 LTS，PDF.js 要求至少 22.13。安装 Edge 或 Chrome 后，在项目的 viewer 目录中执行以下命令。
 
 ```sh
 npm ci --omit=optional --ignore-scripts
@@ -79,6 +79,12 @@ node src/viewer.mjs "demo/海岸 预览.html"
 ```
 
 运行 `npm link --ignore-scripts` 可额外安装独立的 `wezterm-viewer` 命令。安装以后重新加载 WezTerm 配置。
+
+## 测试
+
+确认 `wezterm` 和 `wezterm-mux-server` 都在 PATH 中。macOS 的标准安装目录是 `/Applications/WezTerm.app/Contents/MacOS`。执行 `wezterm --config-file <tests/smoke.lua 的绝对路径> show-keys`，检查输出中是否有 `Opener tests passed`。安装 Viewer 依赖后，在 `viewer/` 目录运行 `npm test`。
+
+[自动测试](.github/workflows/test.yml) 在 Windows 和 macOS 上使用 Node.js 24、无头 Chromium 和独立的 WezTerm 窗格。侧栏测试通过 `--url` 打开临时本地编辑器。要验证实际安装的 Plannotator，还需在测试会话里拖选文字、添加批注并发送，检查返回内容。
 
 ## 自定义规则
 

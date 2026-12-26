@@ -97,7 +97,8 @@ opener.apply_to_config(config, {
 
 ## Optional Viewer
 
-Use Node.js 24 LTS and installed Chrome or Edge. From the checkout:
+Use Node.js 24 LTS (minimum 22.13 for PDF.js) and installed Chrome or Edge.
+From the checkout:
 
 ```sh
 cd viewer
@@ -201,13 +202,22 @@ split and waits for feedback. Plannotator's usual browser preference is unchange
 Save your comment and use **Send Feedback** before pressing Q. Closing the
 split without sending cancels the session started by this helper after a short grace period.
 
-For manual use, Ctrl+Shift+click the local URL from `plannotator last --browser none`.
+For manual use, Ctrl+Shift+click (Cmd+Shift+click on macOS) the local URL from
+`plannotator last --browser none`.
 To attach the helper to an existing local session, pass `--url <URL>` to
 `node skills/plannotator-side/scripts/open.mjs`. The original process still receives
 the feedback. Use `--pane-id <ID>` if the source pane is ambiguous.
 
 ## Test
 
+Put both `wezterm` and `wezterm-mux-server` on PATH. On macOS they are in
+`/Applications/WezTerm.app/Contents/MacOS` for a standard installation.
 Run `wezterm --config-file /absolute/path/to/tests/smoke.lua show-keys` and check
-for `Opener tests passed` and `opener-choose`. Run `npm test` in `viewer/` with
-dependencies installed for real browser rendering, input and navigation tests.
+for `Opener tests passed` and `opener-choose`. Install the Viewer dependencies
+above and run `npm test` in `viewer/`.
+
+[GitHub Actions](.github/workflows/test.yml) runs both checks on Windows and
+macOS with Node.js 24. Tests use headless Chromium and isolated WezTerm panes.
+The sidebar test runs the skill's `--url` command against a temporary local editor.
+To check the installed Plannotator separately, open a sample reply, drag to
+select text, add a comment and verify that sending it returns the original text.
