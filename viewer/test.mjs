@@ -66,7 +66,7 @@ async function runInWezTerm(t, target) {
     await writeFile(file,target);
     target = file;
   }
-  const server = spawn('wezterm-mux-server.exe',['--config-file',config,'--',
+  const server = spawn('wezterm-mux-server',['--config-file',config,'--',
     process.execPath,path.join(cwd,'src/viewer.mjs'),target],{env,windowsHide:true,stdio:'ignore'});
   let error;
   server.on('error',err=>{error=err;});
@@ -79,12 +79,12 @@ async function runInWezTerm(t, target) {
     await rm(tmp,{recursive:true,force:true,maxRetries:5});
   });
   function cli(...args) {
-    return execFileSync('wezterm.exe',['--config-file',config,'cli','--no-auto-start',...args],
+    return execFileSync('wezterm',['--config-file',config,'cli','--no-auto-start',...args],
       {env,windowsHide:true,encoding:'utf8',timeout:2500,stdio:['ignore','pipe','pipe']});
   }
   async function waitFor(pattern) {
     let output;
-    for (let i=0;i<35;i++) {
+    for (let i=0;i<75;i++) {
       await delay(200);
       if (error) throw error;
       try { output=cli('get-text','--pane-id','0').trim(); } catch (err) { output=err.message; continue; }
@@ -96,9 +96,9 @@ async function runInWezTerm(t, target) {
   return {waitFor,send};
 }
 
-// The decoder unit test alone cannot detect ConPTY swallowing SGR input.
-test('Windows WezTerm passes wheel and click packets to the running viewer',
-    {skip:process.platform!=='win32',timeout:30000}, async t=>{
+// Exercise the real PTY on both platforms, including ConPTY's VT mode on Windows.
+test('WezTerm passes wheel and click packets to the running viewer',
+    {timeout:45000}, async t=>{
   // Only a wheel event enables the link. The viewer must then intercept the
   // click and show its blocked-link notice without leaving the document.
   const {waitFor,send}=await runInWezTerm(t,'<a style="position:fixed;inset:0">Test</a><script>'+
@@ -120,7 +120,7 @@ test('Windows WezTerm passes wheel and click packets to the running viewer',
 });
 
 test('local editor accepts the first key after clicking Comment without pressing T',
-    {skip:process.platform!=='win32',timeout:30000}, async t=>{
+    {timeout:45000}, async t=>{
   let typed='';
   const server=createServer((req,res)=>{
     if (req.url==='/input') {

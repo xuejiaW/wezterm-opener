@@ -1,0 +1,54 @@
+name: Test
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  opener:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install WezTerm CLI and mux server
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $version = '20240203-110809-5046fc22'
+          $platform = if ($IsWindows) { 'windows' } else { 'macos' }
+          $hash = @{
+            windows = '57e5d03b585303d81e8b8e96d1230362852eb39aca92b3b29c7a42cfb82f9ac4'
+            macos = 'e77388cad55f2e9da95a220a89206a6c58f865874a629b7c3ea3c162f5692224'
+          }
+          $name = "WezTerm-$platform-$version"
+          Invoke-WebRequest "https://github.com/wezterm/wezterm/releases/download/$version/$name.zip" -OutFile wez.zip
+          if ((Get-FileHash wez.zip).Hash -ne $hash[$platform]) { throw 'Unexpected WezTerm archive' }
+          if ($IsWindows) {
+            Expand-Archive wez.zip -DestinationPath .
+            "$PWD/$name" >> $env:GITHUB_PATH
+          } else {
+            ditto -x -k wez.zip .
+            "$PWD/$name/WezTerm.app/Contents/MacOS" >> $env:GITHUB_PATH
+          }
+      - run: npm ci --omit=optional --ignore-scripts
+        working-directory: viewer
+      - name: Check Lua routing and bindings
+        shell: pwsh
+        run: |
+          wezterm --version
+          $keys = wezterm --config-file "$PWD/tests/smoke.lua" show-keys 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $keys -notmatch 'Opener tests passed' -or $keys -match 'TEST FAILURE') {
+            throw $keys
+          }
+      - name: Test Viewer with Chromium and real WezTerm panes
+        run: npm test
+        working-directory: viewer
