@@ -46,13 +46,16 @@ local function test()
     for name in pairs(apps) do table.insert(names,name) end
     return names
   end)(), ', '))
-  dofile(root .. '/plugin/init.lua').apply_to_config(config,{root=root, openers={nvim=app}})
+  dofile(root .. '/plugin/init.lua').apply_to_config(config,{root=root,openers={nvim=app,viewer={pane={'viewer','{file}'}}}})
   -- Check WezTerm accepts the selector and direction options without spawning a GUI.
   local picker = dofile(root .. '/plugin/picker.lua')
   local w = {perform_action=function(_,action) assert(action) end}
   picker.application(w,pane,req,{{label='nvim',id='nvim'}},apps,function() end)
   picker.files(w,pane,root,function() end)
   function pane:get_domain_name() return 'local' end
+  function pane:pane_id() return 111 end
+  local mods = 'NONE'
+  function w:keyboard_modifiers() return mods end
   function pane:get_current_working_dir() return {scheme='file',file_path=root} end
   function w:toast_notification(_,text) error(text) end
   local used = 0
@@ -64,6 +67,36 @@ local function test()
   assert(used==1 and #pane.calls==3,'interactive action must ask first')
   wezterm.emit('open-uri',w,pane,'https://example.org/foo.md')
   assert(used==1 and #pane.calls==3)
+  mods='SHIFT|CTRL'
+  for _,url in ipairs({'https://github.com/x/y/commit/abc','http://localhost:58201/',
+      'http://127.0.0.1:4200?x=1#part','http://[::1]:8080/page.md'}) do
+    wezterm.emit('open-uri',w,pane,url)
+    assert(pane.calls[#pane.calls].args[1]=='viewer' and pane.calls[#pane.calls].args[2]==url)
+  end
+  mods='ALT|CTRL'
+  wezterm.emit('open-uri',w,pane,'https://example.org/')
+  wezterm.emit('open-uri',w,pane,'wez-open:plugin/init.lua')
+  assert(used==3 and #pane.calls==7)
+  assert(not detector.web_url('https://user:pass@localhost:80/'))
+  -- Exercise the actual bound callbacks even if the modifiers have been
+  -- released by the time WezTerm asynchronously emits open-uri.
+  mods='NONE'
+  local pickers, reporting = 0, false
+  function w:perform_action(action,source)
+    if action=='OpenLinkAtMouseCursor' then
+      wezterm.emit('open-uri',self,source,'http://localhost:50888/?session=hidden')
+    else
+      assert(action.InputSelector.title=='Open with · http://localhost:50888/')
+      pickers=pickers+1
+    end
+  end
+  for _,binding in ipairs(config.mouse_bindings) do
+    if binding.event.Up and type(binding.action)=='table' and binding.action.EmitEvent then
+      wezterm.emit(binding.action.EmitEvent,w,pane)
+      if binding.mouse_reporting and binding.mods:find('ALT') then reporting=true end
+    end
+  end
+  assert(reporting and pickers==3 and #pane.calls==8,'modified clicks must route exactly once')
 end
 
 local ok,err = pcall(test)

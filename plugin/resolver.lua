@@ -27,21 +27,26 @@ local function glob(value, pattern)
 end
 
 function M.resolve(file, rules, mime_types)
+  local web = file:lower():match('^https?://')
   local name = file:match('[^/]+$') or file
   local ext = name:lower():match('%.([^.]+)$')
   local mime = (mime_types or {})[ext] or types[ext] or 'application/octet-stream'
   for _, rule in ipairs(rules) do
     local url = rule.url
     local subject = url and url:find('/', 1, true) and file or name
-    if (not url or glob(subject, url)) and (not rule.mime or glob(mime, rule.mime)) then
+    if (not web or (url and url:lower():match('^https?://'))) and
+        (not url or glob(subject, url)) and (not rule.mime or glob(mime, rule.mime)) then
       local use = rule.use
       return type(use) == 'string' and {use} or use, rule.ask
     end
   end
+  if web then return {'viewer','browser'} end
   return {}, true
 end
 
 M.defaults = {
+  {url='https://**', use={'viewer','browser'}},
+  {url='http://**', use={'viewer','browser'}},
   {url='*.md', use={'nvim','viewer','vscode','system'}},
   {url='*.markdown', use={'nvim','viewer','vscode','system'}},
   {mime='text/html', use={'viewer','nvim','vscode','system'}},

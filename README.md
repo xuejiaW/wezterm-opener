@@ -23,11 +23,13 @@ This uses a local checkout. On Windows you can use forward slashes, e.g.
 The [example WezTerm configuration](https://github.com/xuejiaW/WezTermConfig)
 already calls the plugin when a checkout is present. Do not install it twice.
 
-## Open files
+## Open files and web links
 
 | Action | Windows / Linux | macOS |
 | --- | --- | --- |
-| Open a local file using its first matching rule | Ctrl+Shift+click | Cmd+Shift+click |
+| Open with the OS or default browser | Ctrl+click | Cmd+click |
+| Open a file or HTTP(S) URL using its first matching rule | Ctrl+Shift+click | Cmd+Shift+click |
+| Pick an app for the link under the pointer | Ctrl+Alt+click | Cmd+Option+click |
 | Open with… for selected text, or browse files when nothing is selected | Ctrl+Alt+O | Cmd+Option+O |
 | Choose a split in the direction menu | V right, S below, H left, K above | same |
 | Cancel the picker | Esc | Esc |
@@ -36,7 +38,9 @@ The last two rows apply only while the menu is open. For a path with spaces
 select the full text or enclose it in quotes. Both relative and absolute paths,
 local file URIs, and `src/main.cpp:12:3` are accepted. Only local panes with a
 known working directory are supported. Terminal links require a file extension
-or an explicit file URI. Ordinary HTTP(S) links keep their browser behavior.
+or an explicit file URI. The click menu also works on links with display
+labels. If the terminal application captures the mouse, try holding Shift
+as well as Ctrl+Alt.
 
 Markdown and source files default to Neovim. Images, local HTML and PDFs default
 to the optional Viewer. Unknown types or missing default apps bring up a menu.
@@ -56,6 +60,8 @@ opener.apply_to_config(config, {
   },
   mime_types = { mdx = 'text/markdown' },
   rules = {
+    { url = 'https://github.com/**', use = { 'viewer', 'browser' } },
+    { url = 'https://**', use = { 'browser', 'viewer' } },
     { url = '*.md', use = { 'nvim', 'viewer', 'vscode', 'system' } },
     { mime = 'text/html', use = { 'viewer', 'edit' } },
     { mime = 'text/*', use = { 'edit', 'other' } },
@@ -67,7 +73,8 @@ opener.apply_to_config(config, {
 ```
 
 - `openers` adds to or overrides the detected `nvim`, `vscode`, `viewer` and
-  `system` entries. Set an entry to `false` to hide it. Programs are passed an
+  `system` entries. The `browser` entry uses the OS handler for web links.
+  Set an entry to `false` to hide it. Programs are passed an
   argument array. No shell expansion occurs. Use executable paths, especially
   on Windows where a shell alias or batch script may not work.
 - Placeholders are `{file}` (absolute path), `{line}` and `{column}` (default 1).
@@ -81,6 +88,9 @@ opener.apply_to_config(config, {
   slash-separated path, others match the basename. MIME values are inferred
   from extensions, without inspecting file contents. Both tests must pass if
   supplied together. The syntax is inspired by Yazi. It does not read Yazi TOML.
+- Only rules beginning with `http://` or `https://` handle web URLs. They
+  match the full address, including path, query and fragment. The fallback
+  order is Viewer then browser. `{file}` receives the complete URL as one argument.
 - Set `bindings = false` to provide your own mouse and key bindings. Use
   `wezterm.action.EmitEvent 'opener-choose'` for the picker. The plugin does
   not change editor shortcuts. Check conflicts with `wezterm show-keys`.
@@ -108,7 +118,7 @@ Neovim. The main file and initial local assets are watched for changes.
   and form editing are unsupported.
 - **HTML** — click controls or local links, B goes back, F goes forward, L toggles periodic
   redraw, O opens the original in a browser on Windows/macOS. The standalone
-  viewer also accepts local development URLs like `http://localhost:8080/index.html`.
+  viewer also accepts public and loopback HTTP(S) URLs.
 - **Markdown** — inline HTML is escaped. Local image references must stay
   inside the document directory.
 
@@ -137,11 +147,26 @@ input on the current console handle. If that fails, the status line warns that
 mouse input is unavailable. Keyboard shortcuts still work. Release click
 modifiers before interacting with the page.
 
-Open only trusted files. HTML can execute scripts. Local assets are restricted
-to permitted file types under the selected file's directory. The viewer
-blocks cross-origin requests, downloads and WebSockets. This is not a security
-sandbox for arbitrary web pages. The file size limit is 32 MiB. Selecting
-an external application hands the original file to that program.
+### Web links and local apps
+
+Open only trusted files and links. The viewer starts an isolated browser
+context without your usual profile. Local HTML runs scripts offline with
+assets restricted to supported files under the document directory (32 MiB
+per file). For public URLs the viewer requests read-only pages and assets.
+Use your normal browser for sign-in, interactive forms, downloads or sites
+that require third-party navigation. URL filters are not a network sandbox.
+
+For local apps, open `http://localhost:PORT/`, `127.0.0.1` or `[::1]` with an
+HTTP(S) scheme. The app can use same-origin GET, HEAD, POST, event streams and
+WebSockets. Drag and release to select text. Click a comment field, press T
+to enter typing mode, and press Esc to return to Viewer shortcuts. Press L
+to periodically refresh the display of changing content.
+
+To try Plannotator without launching its normal browser, run
+`plannotator last --browser none` in a supported session and Ctrl+Shift+click
+the printed URL. Save your comment and use **Send Feedback** before closing.
+The URL is only valid while the server is running. A program's own browser
+launch does not trigger the WezTerm click handler.
 
 ## Test
 

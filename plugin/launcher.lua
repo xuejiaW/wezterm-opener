@@ -25,7 +25,7 @@ function M.defaults(root)
   local code = binary(windows and 'Code' or 'code', windows and {
     localApps .. '/Microsoft VS Code', programs .. '/Microsoft VS Code'
   } or {'/Applications/Visual Studio Code.app/Contents/Resources/app/bin','/usr/local/bin','/usr/bin'})
-  local apps = {system={label='System default', system=true}}
+  local apps = {system={label='System default', system=true},browser={label='Browser',system=true}}
   if nvim then apps.nvim = {label='Neovim', pane={nvim, '+{line}', '--', '{file}'}} end
   if code then apps.vscode = {label='VS Code', external={code,'{file}'}} end
   if node then

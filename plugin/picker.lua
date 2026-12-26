@@ -3,7 +3,7 @@ local act = wezterm.action
 local M = {}
 
 function M.files(window, pane, cwd, select_path)
-  local choices = {{id=':path', label='Enter path…'}}
+  local choices = {{id=':path', label='Enter path or URL…'}}
   local parent = cwd:gsub('[/\\]+$',''):match('^(.*[/\\])[^/\\]+$')
   if parent then table.insert(choices,{id=parent, label='..'}) end
   local ok, files = pcall(wezterm.read_dir, cwd)
@@ -21,7 +21,7 @@ function M.files(window, pane, cwd, select_path)
     action=wezterm.action_callback(function(w,p,id)
       if id == ':path' then
         w:perform_action(act.PromptInputLine {
-          description='Local file path',
+          description='Local file path or HTTP(S) URL',
           action=wezterm.action_callback(function(win, source, value)
             if value and value ~= '' then select_path(win,source,value) end
           end),
@@ -36,7 +36,7 @@ end
 
 function M.application(window, pane, request, choices, apps, launch)
   window:perform_action(act.InputSelector {
-    title='Open with · ' .. request.file, choices=choices,
+    title='Open with · ' .. (request.label or request.file), choices=choices,
     action=wezterm.action_callback(function(w,p,id)
       if not id then return end
       if not apps[id].pane then return launch(w,p,id) end

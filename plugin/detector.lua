@@ -15,6 +15,12 @@ function M.rules()
   }
 end
 
+function M.web_url(text)
+  if type(text) ~= 'string' or #text > 8192 or text:find('[%s%c\\]') then return end
+  local authority = text:lower():match('^https?://([^/?#]+)')
+  if authority and not authority:find('@',1,true) then return text end
+end
+
 function M.local_path(uri)
   if type(uri) ~= 'string' then return end
   if uri:sub(1, #prefix) == prefix then return uri:sub(#prefix+1) end
