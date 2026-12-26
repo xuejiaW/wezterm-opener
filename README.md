@@ -106,11 +106,16 @@ Neovim. The main file and initial local assets are watched for changes.
 - **Image** — click to toggle between fit and natural size.
 - **PDF** — P/N move between pages. PDF.js runs in Chromium. Encrypted files
   and form editing are unsupported.
-- **HTML** — click controls or local links, B goes back, L toggles periodic
+- **HTML** — click controls or local links, B goes back, F goes forward, L toggles periodic
   redraw, O opens the original in a browser on Windows/macOS. The standalone
   viewer also accepts local development URLs like `http://localhost:8080/index.html`.
 - **Markdown** — inline HTML is escaped. Local image references must stay
   inside the document directory.
+
+On Windows, Viewer calls Windows PowerShell once at startup to enable VT
+input on the current console handle. If that fails, the status line warns that
+mouse input is unavailable. Keyboard shortcuts still work. Release click
+modifiers before interacting with the page.
 
 Open only trusted files. HTML can execute scripts. Local assets are restricted
 to permitted file types under the selected file's directory. The viewer

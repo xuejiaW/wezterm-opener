@@ -3,8 +3,8 @@ import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { existsSync, watchFile, unwatchFile } from 'node:fs';
 import path from 'node:path';
-import { interact, openPage, resizePage, startBrowser, targetFor } from './browser.mjs';
-import { decoder, dimensions, enter, imageFrame, leave, mapPointer, message, viewport } from './terminal.mjs';
+import { interact, navigateHistory, openPage, resizePage, startBrowser, targetFor } from './browser.mjs';
+import { decoder, dimensions, enableMouseInput, enter, imageFrame, leave, mapPointer, message, viewport } from './terminal.mjs';
 
 const [target] = process.argv.slice(2);
 const cwd = process.cwd();
@@ -77,8 +77,8 @@ function key(k) {
   if (k === 'o') return openExternal();
   if ((k === 'n' || k === 'p') && current.target.kind === 'pdf') {
     if (pointers.length < 32) pointers.push({pdf:k === 'n' ? '#next' : '#prev'});
-  } else if (k === 'b') {
-    if (pointers.length < 32) pointers.push({back:true});
+  } else if (k === 'b' || k === 'f') {
+    if (pointers.length < 32) pointers.push({history:k === 'b' ? 'back' : 'forward'});
   } else if (k === 'l') live = !live;
   else if (['+', '=', '-', '0'].includes(k)) {
     zoom = k === '0' ? 1 : Math.min(2, Math.max(.5, zoom + (k === '-' ? -.1 : .1)));
@@ -164,10 +164,8 @@ async function schedule() {
         notice = '';
         if (point.pdf) {
           await current.page.evaluate(id=>document.querySelector(id)?.click(),point.pdf);
-        } else if (point.back) {
-          const before = current.page.url();
-          await current.page.goBack({waitUntil:'domcontentloaded'});
-          if (before === current.page.url()) notice = '已经在第一页';
+        } else if (point.history) {
+          notice = await navigateHistory(current.page,point.history) || '';
         } else {
           const info = await interact(current.page, point);
           if (info) notice = info;
@@ -184,7 +182,7 @@ async function schedule() {
       const png = await current.page.screenshot({type:'png', timeout:6000});
       if (stopping || pending) continue;
       if (lastImage?.live === live && lastImage.notice === notice && lastImage.png.equals(png)) continue;
-      const frame = imageFrame(png, size, live, notice, current.target.kind);
+      const frame = imageFrame(png, size, live, notice || (mouseReady ? '' : '鼠标输入未启用 · O 浏览器 · Q 退出'), current.target.kind);
       if (!stdout.write(frame)) await once(stdout,'drain');
       lastImage = {png,live,notice};
     }
@@ -209,6 +207,7 @@ stdout.on('resize', () => {
 for (const signal of ['SIGTERM','SIGHUP','SIGINT']) process.once(signal, stop);
 stdin.on('end', stop);
 stdin.setRawMode(true);
+const mouseReady = enableMouseInput();
 stdin.setEncoding('utf8');
 stdin.on('data', decoder(key, mouse));
 enter();

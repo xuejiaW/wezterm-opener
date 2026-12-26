@@ -2,15 +2,68 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
+import {execFileSync,spawn} from 'node:child_process';
+import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import path from 'node:path';
-import {assetFor,interact,openPage,resizePage,startBrowser,targetFor} from './src/browser.mjs';
+import {assetFor,interact,navigateHistory,openPage,resizePage,startBrowser,targetFor} from './src/browser.mjs';
 import {clean,decoder,imageFrame,mapPointer,viewport} from './src/terminal.mjs';
 
 const cwd = fileURLToPath(new URL('.',import.meta.url));
 const demo = 'demo/海岸 预览.html';
 const full = path.resolve(cwd, demo);
 const size = {cols:80,rows:32,width:880,height:800};
+
+// The decoder unit test alone cannot detect ConPTY swallowing SGR input.
+test('Windows WezTerm passes wheel and click packets to the running viewer',
+    {skip:process.platform!=='win32',timeout:30000}, async t=>{
+  const tmp = await mkdtemp(path.join(tmpdir(),'wez-view-'));
+  const env = {...process.env,WEZTERM_UNIX_SOCKET:path.join(tmp,'test.sock')};
+  delete env.WEZTERM_PANE;
+  const config = path.join(tmp,'test.lua');
+  const html = path.join(tmp,'input.html');
+  await writeFile(config,"return {unix_domains={{name='test',socket_path=os.getenv('WEZTERM_UNIX_SOCKET')}},initial_cols=92}");
+  // Only a wheel event enables the link. The viewer must then intercept the
+  // click and show its blocked-link notice without leaving the document.
+  await writeFile(html,'<a style="position:fixed;inset:0">Test</a><script>'+
+    'onwheel=()=>document.querySelector("a").href="https://example.invalid/"</script>');
+  const server = spawn('wezterm-mux-server.exe',['--config-file',config,'--',
+    process.execPath,path.join(cwd,'src/viewer.mjs'),html],{env,windowsHide:true,stdio:'ignore'});
+  let error;
+  server.on('error',err=>{error=err;});
+  t.after(async()=>{
+    if (server.pid && server.exitCode===null) {
+      const closed = once(server,'close');
+      server.kill();
+      await closed;
+    }
+    await rm(tmp,{recursive:true,force:true,maxRetries:5});
+  });
+  function cli(...args) {
+    return execFileSync('wezterm.exe',['--config-file',config,'cli','--no-auto-start',...args],
+      {env,windowsHide:true,encoding:'utf8',timeout:2500,stdio:['ignore','pipe','pipe']});
+  }
+  async function waitFor(pattern) {
+    let output;
+    for (let i=0;i<35;i++) {
+      await delay(200);
+      if (error) throw error;
+      try { output=cli('get-text','--pane-id','0').trim(); } catch (err) { output=err.message; continue; }
+      if (pattern.test(output)) return;
+    }
+    assert.fail('Expected '+pattern+' in '+output);
+  }
+  const send = text=>cli('send-text','--pane-id','0','--no-paste',text);
+  await waitFor(/B 返回/);
+  send('b');
+  await waitFor(/已在第一页/);
+  send('\x1b[<65;8;4M');
+  await waitFor(/B 返回/);
+  send('\x1b[<0;8;4M\x1b[<0;8;4m');
+  await waitFor(/外链或下载/);
+  send('q');
+  await delay(500);
+});
 
 test('relative, absolute, space, Unicode, file URI all select the same document', () => {
   for (const arg of [demo,'./'+demo,full,pathToFileURL(full).href]) {
@@ -96,6 +149,11 @@ test('real browser paints CSS, runs JS, scrolls, resizes and renders the termina
   };
   await clickButton();
   assert.equal(await button.innerText(),'熄灭灯塔');
+  const entry = page.url();
+  assert.match(await navigateHistory(page,'back'),/第一页/);
+  assert.match(await navigateHistory(page,'forward'),/最后一页/);
+  assert.equal(page.url(),entry);
+  assert.equal(await button.innerText(),'熄灭灯塔');
   assert.equal(await page.locator('.light').first().isVisible(),true);
   assert.ok(!picture.equals(await page.screenshot()));
   await clickButton();
@@ -103,9 +161,13 @@ test('real browser paints CSS, runs JS, scrolls, resizes and renders the termina
   await clickButton(page.getByRole('link',{name:/沿海岸走/}));
   assert.match(page.url(),/#walk$/);
   await page.waitForFunction(()=>window.scrollY>0);
-  await page.goBack({waitUntil:'domcontentloaded'});
+  await navigateHistory(page,'back');
   await page.waitForFunction(()=>window.scrollY===0);
   assert.ok(!page.url().includes('#'));
+  await navigateHistory(page,'forward');
+  assert.match(page.url(),/#walk$/);
+  await navigateHistory(page,'back');
+  await page.waitForFunction(()=>window.scrollY===0);
   await interact(page, {x:220,y:230,delta:110});
   await page.waitForFunction(()=>window.scrollY>0);
   await page.evaluate(()=>window.scrollBy(0,250));
@@ -141,7 +203,12 @@ test('real browser paints CSS, runs JS, scrolls, resizes and renders the termina
     await local.page.waitForURL(loopback+'/detail.html');
     assert.equal(await local.page.title(),'第二页');
     assert.equal(local.context.pages().length,1);
-    await local.page.goBack({waitUntil:'domcontentloaded'});
+    await navigateHistory(local.page,'back');
+    assert.equal(await local.page.title(),'内网预览');
+    assert.match(await navigateHistory(local.page,'back'),/第一页/);
+    await navigateHistory(local.page,'forward');
+    assert.equal(await local.page.title(),'第二页');
+    await navigateHistory(local.page,'back');
     assert.equal(await local.page.title(),'内网预览');
   }
   assert.match(await interact(local.page,{x:41,y:155}),/按 O/);

@@ -78,6 +78,18 @@ async function afterPaint(page) {
   }));
 }
 
+export async function navigateHistory(page, direction) {
+  // Playwright's first goto can leave about:blank in browser history.
+  // The Navigation API exposes only this document's same-origin entries.
+  const back = direction === 'back';
+  const allowed = await page.evaluate(back =>
+    back ? window.navigation.canGoBack : window.navigation.canGoForward, back);
+  if (!allowed) return back ? '已在第一页 · F 前进 · R 重载' : '已在最后一页 · B 返回';
+  if (back) await page.goBack({waitUntil:'domcontentloaded'});
+  else await page.goForward({waitUntil:'domcontentloaded'});
+  await afterPaint(page);
+}
+
 export async function interact(page, {x,y,delta}) {
   if (delta) {
     await page.mouse.move(x,y);

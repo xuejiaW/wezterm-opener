@@ -6,6 +6,35 @@ export const esc = '\x1b';
 export const clean = s => String(s).replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu, '');
 const row = y => esc + '[' + y + ';1H' + esc + '[2K';
 
+// Call after stdin.setRawMode(true). ConPTY otherwise consumes SGR mouse
+// packets as Win32 mouse records, which libuv's TTY reader ignores.
+// The child inherits only this pane's input handle. No file names or user
+// commands are interpolated. Leaving raw mode clears the VT input flag.
+export function enableMouseInput() {
+  if (process.platform !== 'win32') return true;
+  const shell = path.join(process.env.SystemRoot || 'C:\\Windows',
+    'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = String.raw`
+$ErrorActionPreference = 'Stop'
+Add-Type -Name Input -Namespace WezViewer -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int id);
+[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr handle, out uint mode);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr handle, uint mode);
+'@
+$handle = [WezViewer.Input]::GetStdHandle(-10)
+[uint32]$mode = 0
+if (![WezViewer.Input]::GetConsoleMode($handle, [ref]$mode)) { exit 1 }
+if (![WezViewer.Input]::SetConsoleMode($handle, ($mode -bor 0x0200))) { exit 1 }
+`;
+  try {
+    execFileSync(shell, ['-NoLogo','-NoProfile','-NonInteractive','-Command',script],
+      {stdio:['inherit','ignore','pipe'],timeout:5000});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function dimensions() {
   let cellWidth = 10, cellHeight = 22;
   const cols = Math.max(2, (stdout.columns || 80) - 1);
@@ -46,11 +75,11 @@ export function imageFrame(png, size, live=false, notice='', kind='html') {
   const {cols, rows} = size;
   const image = row(1)+esc+']1337;File=inline=1;width='+cols+';height='+rows+
     ';preserveAspectRatio=0;doNotMoveCursor=1;size='+png.length+':'+png.toString('base64')+'\x07';
-  const guide = notice ? (cols >= 48 ? ' '+clean(notice) : ' O: Browser   B: Back') :
+  const guide = notice ? ' '+clean(notice) :
     kind === 'pdf' ? ' P/N pages   +/- zoom   R reload   Q quit' :
     kind === 'image' ? ' Click fit/1:1   +/- zoom   R reload   Q quit' :
-    cols >= 64 ? ' 单击  滚轮  +/− 缩放  B 返回  R 刷新  L '+(live?'暂停':'动态')+'  O 外部  Q 关闭' :
-    ' Click  +/-  B  R  '+(live?'L:Pause':'L')+'  O  Q';
+    cols >= 64 ? ' 单击  滚轮  +/-  B 返回  F 前进  R 刷新  L '+(live?'暂停':'动态')+'  O 外部  Q 关闭' :
+    ' Click  +/-  B/F  R  '+(live?'L:Pause':'L')+'  O  Q';
   return image + row(rows+1) + esc+'[0;36m'+guide.slice(0,cols)+esc+'[0m'+esc+'[H';
 }
 
